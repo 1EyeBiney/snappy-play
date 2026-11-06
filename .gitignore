@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+
+# The mpv library is about 120 MB, over GitHub's 100 MB file limit.
+# README.md says where to download it again.
+bin/libmpv-2.dll
+
+# Built and written by "python -m snappy.register"; specific to this machine.
+Snappy Play.exe
+launcher.cfg
