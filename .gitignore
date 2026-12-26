@@ -13,3 +13,6 @@ launcher.cfg
 # Packaging output (tools/build_dist.py)
 build/
 dist/
+
+# Icon drafts from tools/make_icon.py; the chosen one is launcher/SnappyPlay.ico.
+launcher/icon-candidates/

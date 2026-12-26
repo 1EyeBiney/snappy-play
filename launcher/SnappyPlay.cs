@@ -15,8 +15,10 @@ using System.Text;
 [assembly: AssemblyTitle("Snappy Play")]
 [assembly: AssemblyProduct("Snappy Play")]
 [assembly: AssemblyDescription("A light, fast, keyboard-only audio previewer.")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyCompany("Brian Clark")]
+[assembly: AssemblyCopyright("Copyright (C) 2026 Brian Clark. GNU General Public License version 3 or later.")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 static class Launcher
 {

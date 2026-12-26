@@ -36,6 +36,7 @@ BUILD = os.path.join(ROOT, "build")
 CACHE = os.path.join(BUILD, "cache")
 DIST = os.path.join(ROOT, "dist")
 APP_DIR = os.path.join(DIST, APP_NAME)
+ICON = os.path.join(ROOT, "launcher", "SnappyPlay.ico")
 PYTHON_ZIP = os.path.join(CACHE, os.path.basename(PYTHON_URL))
 
 # A fixed identity for the installer, so a new version upgrades the old one.
@@ -178,6 +179,12 @@ AppId={INSTALLER_APP_ID}
 AppName={APP_NAME}
 AppVersion={__version__}
 AppVerName={APP_NAME} {__version__}
+AppPublisher=Brian Clark
+AppPublisherURL=https://github.com/1EyeBiney/snappy-play
+AppCopyright=Copyright (C) 2026 Brian Clark
+VersionInfoVersion={__version__}
+VersionInfoDescription={APP_NAME} Setup
+SetupIconFile={ICON}
 DefaultDirName={{localappdata}}\\Programs\\{APP_NAME}
 DisableProgramGroupPage=yes
 DisableDirPage=auto

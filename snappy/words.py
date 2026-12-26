@@ -38,3 +38,13 @@ def spoken_speed(speed):
     if abs(speed - 1.0) < 0.001:
         return "normal speed"
     return f"{speed:.2f}".rstrip("0").rstrip(".") + " times"
+
+
+def clock_time(seconds):
+    """Show a time compactly: 65.9 -> "1:05", 3725 -> "1:02:05"."""
+    total = max(0, int(seconds + 0.05))
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"

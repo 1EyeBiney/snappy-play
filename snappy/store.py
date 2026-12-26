@@ -24,11 +24,13 @@ class Store:
         self.path = path or os.path.join(data_folder(), "state.json")
         self.resume = {}
         self.bookmarks = {}
+        self.view = {}  # how the window looks: theme and text size
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
             self.resume = dict(data.get("resume", {}))
             self.bookmarks = {k: sorted(v) for k, v in data.get("bookmarks", {}).items()}
+            self.view = dict(data.get("view", {}))
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError, TypeError):
@@ -39,10 +41,17 @@ class Store:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             temp = self.path + ".tmp"
             with open(temp, "w", encoding="utf-8") as f:
-                json.dump({"resume": self.resume, "bookmarks": self.bookmarks}, f, indent=1)
+                json.dump({"resume": self.resume, "bookmarks": self.bookmarks, "view": self.view}, f, indent=1)
             os.replace(temp, self.path)
         except OSError:
             log.exception("could not save %s", self.path)
+
+    # ----- how the window looks -----
+
+    def set_view(self, name, value):
+        if self.view.get(name) != value:
+            self.view[name] = value
+            self._save()
 
     # ----- resume -----
 

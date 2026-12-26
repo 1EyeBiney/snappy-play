@@ -150,6 +150,13 @@ class Config:
 
         self.hotkeys = {a: get("global_hotkeys", a, parse_hotkey) for a in HOTKEY_ACTIONS}
         self.media_keys = get("global_hotkeys", "media_keys", yes_no)
+        # The same hotkeys as text for the key list, e.g. "Ctrl+Alt+Shift+P".
+        self.hotkey_text = {
+            a: "+".join(part.strip().capitalize() for part in
+                        parser.get("global_hotkeys", a, fallback=defaults.get("global_hotkeys", a)).split("+"))
+            if self.hotkeys[a] else ""
+            for a in HOTKEY_ACTIONS
+        }
 
 
 def load(path):

@@ -61,6 +61,21 @@ Bookmarks, saved per file:
 - Comma, period: previous, next bookmark.
 - Shift+K: delete the nearest bookmark.
 
+Menus and help:
+- Alt: the menu bar. Every command is in the menus, with its key beside it.
+- F1: the key list, in a text window you can read line by line. Escape closes it.
+- Ctrl+O: open files. Ctrl+Shift+O: open a folder.
+
+The window, for sighted and low-vision users:
+- Ctrl+T: next colour theme: Dark, Light, High contrast, Follow Windows.
+- Ctrl+Plus, Ctrl+Minus: larger, smaller text.
+
+Mouse:
+- Click or drag on the progress bar: go to that point.
+- Click the three buttons: previous file, play or pause, next file.
+- Mouse wheel: volume.
+- Drag files or folders from Explorer onto the window: play them.
+
 Global hotkeys, which work while another program has focus:
 - Ctrl+Alt+Shift+P: play or pause.
 - Ctrl+Alt+Shift+Left, Ctrl+Alt+Shift+Right: jump back, forward.

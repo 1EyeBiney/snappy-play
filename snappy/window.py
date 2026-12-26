@@ -5,7 +5,7 @@ import os
 import time
 from ctypes import wintypes as wt
 
-from . import APP_NAME, clipboard, config, handoff, marks, playlist, speech, words
+from . import APP_NAME, ROOT, clipboard, config, display, handoff, marks, menus, playlist, speech, words
 from .handoff import CLASS_NAME, WM_COPYDATA
 from .jumps import AdjustableJump
 from .player import Player
@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
@@ -63,8 +64,41 @@ user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 user32.GetKeyState.restype = ctypes.c_short
 user32.GetKeyState.argtypes = [ctypes.c_int]
 user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+user32.SetTimer.restype = ctypes.c_size_t
+user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.InvalidateRect.argtypes = [wt.HWND, ctypes.c_void_p, wt.BOOL]
+user32.GetDpiForWindow.restype = wt.UINT
+user32.GetDpiForWindow.argtypes = [wt.HWND]
+user32.AdjustWindowRectExForDpi.argtypes = [ctypes.POINTER(wt.RECT), wt.DWORD, wt.BOOL, wt.DWORD, wt.UINT]
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND] + [ctypes.c_int] * 4 + [wt.UINT]
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.SendMessageW.restype = LRESULT
+user32.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+shell32.ExtractIconW.restype = wt.HANDLE
+shell32.ExtractIconW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT]
+shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = [wt.LPCWSTR]
+shell32.DragAcceptFiles.argtypes = [wt.HWND, wt.BOOL]
+shell32.DragQueryFileW.restype = wt.UINT
+shell32.DragQueryFileW.argtypes = [wt.HANDLE, wt.UINT, wt.LPWSTR, wt.UINT]
+shell32.DragFinish.argtypes = [wt.HANDLE]
+user32.SetCapture.restype = wt.HWND
+user32.SetCapture.argtypes = [wt.HWND]
+user32.GetCapture.restype = wt.HWND
+user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
 
 WM_DESTROY = 0x0002
+WM_SIZE, WM_PAINT, WM_ERASEBKGND = 0x0005, 0x000F, 0x0014
+WM_SYSCOLORCHANGE, WM_SETTINGCHANGE, WM_SETICON = 0x0015, 0x001A, 0x0080
+WM_TIMER, WM_DPICHANGED = 0x0113, 0x02E0
+WM_COMMAND, WM_SYSCOMMAND, SC_KEYMENU = 0x0111, 0x0112, 0xF100
+VK_F1 = 0x70
+CS_VREDRAW, CS_HREDRAW = 0x1, 0x2
+WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x0200, 0x0201, 0x0202, 0x0203
+WM_MOUSEWHEEL, WM_CAPTURECHANGED, WM_DROPFILES = 0x020A, 0x0215, 0x0233
+SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 0x2, 0x4, 0x10
+REFRESH_TIMER, REFRESH_MILLISECONDS = 1, 250
+VK_ADD, VK_SUBTRACT, VK_PLUS, VK_MINUS = 0x6B, 0x6D, 0xBB, 0xBD
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
 WM_HOTKEY = 0x0312
@@ -115,6 +149,18 @@ class App:
         self.hwnd = None
         self.loaded_path = None  # the file last given to the player
         self.loop_start = None
+        self.loop_range = None  # (start, end) while a loop is on
+        self.painter = display.Painter()
+        self.shown = None  # the View last painted
+        self.help = None  # the key list window, once it has been opened
+        self.alt_used = False  # Alt was part of a key combination, so releasing it must not open the menus
+        self.mouse_down = None  # what the left button went down on: "bar" or a button name
+        self.dpi = 96
+        self.theme = self.store.view.get("theme")
+        if self.theme not in display.THEMES:
+            self.theme = "dark"
+        size = self.store.view.get("text_size", 0)
+        self.text_size = size if size in range(len(display.TEXT_SIZES)) else 0
         self.last_arrival = float("-inf")
         self.direction = +1  # which way we last moved through the list
         self.failed_path = None
@@ -133,13 +179,18 @@ class App:
         else:
             resumed = None
 
+        # Sharp text on high-density screens, and our own icon on the taskbar
+        # instead of Python's.
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        shell32.SetCurrentProcessExplicitAppUserModelID("BrianClark.SnappyPlay")
+
         self._wndproc = WNDPROC(self._on_message)  # keep a reference alive
         hinstance = kernel32.GetModuleHandleW(None)
         wc = WNDCLASSW()
+        wc.style = CS_HREDRAW | CS_VREDRAW
         wc.lpfnWndProc = self._wndproc
         wc.hInstance = hinstance
         wc.hCursor = user32.LoadCursorW(None, IDC_ARROW)
-        wc.hbrBackground = COLOR_WINDOW + 1
         wc.lpszClassName = CLASS_NAME
         if not user32.RegisterClassW(ctypes.byref(wc)):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -150,6 +201,20 @@ class App:
         )
         if not self.hwnd:
             raise ctypes.WinError(ctypes.get_last_error())
+        self.dpi = user32.GetDpiForWindow(self.hwnd) or 96
+        self.menu = menus.MenuBar(self.hwnd, self.config)
+        self.menu.mark(self.theme, self.text_size)
+        self.commands = self._build_commands()
+        self._fit_window()
+        exe = os.path.join(ROOT, APP_NAME + ".exe")
+        if os.path.exists(exe):
+            icon = shell32.ExtractIconW(hinstance, exe, 0)
+            if icon and icon != 1:
+                for which in (0, 1):  # small and big
+                    user32.SendMessageW(self.hwnd, WM_SETICON, which, icon)
+        shell32.DragAcceptFiles(self.hwnd, True)
+        self.shown = self._view()
+        user32.SetTimer(self.hwnd, REFRESH_TIMER, REFRESH_MILLISECONDS, None)
         user32.ShowWindow(self.hwnd, SW_SHOWNORMAL)
         user32.SetForegroundWindow(self.hwnd)
         self._register_hotkeys()
@@ -191,13 +256,59 @@ class App:
             ("shift", ord("K")): self.delete_bookmark,
             ("", VK_COMMA): self.previous_bookmark,
             ("", VK_PERIOD): self.next_bookmark,
+            ("ctrl", ord("T")): self.next_theme,
+            ("ctrl", ord("O")): self.open_files,
+            ("ctrl+shift", ord("O")): self.open_folder,
+            ("", VK_F1): self.show_help,
         }
+        for modifier in ("ctrl", "ctrl+shift"):   # plus is Shift+= on many keyboards
+            for vk in (VK_ADD, VK_PLUS):
+                keys[(modifier, vk)] = lambda: self.change_text_size(+1)
+            for vk in (VK_SUBTRACT, VK_MINUS):
+                keys[(modifier, vk)] = lambda: self.change_text_size(-1)
         for modifier, seconds in self.config.jumps.items():
             keys[(modifier, VK_LEFT)] = lambda s=seconds: self.jump(-s)
             keys[(modifier, VK_RIGHT)] = lambda s=seconds: self.jump(s)
         for digit in range(1, 10):
             keys[("", ord(str(digit)))] = lambda d=digit: p.seek_percent(d * 10)
         return keys
+
+    def _build_commands(self):
+        """What each menu item does, by the action names in menus.menu_spec."""
+        p, keys, j = self.player, self.keys, self.config.jumps
+        commands = {
+            "open_files": self.open_files, "open_folder": self.open_folder,
+            "paste_replace": lambda: self.paste(replace=True), "paste_add": lambda: self.paste(replace=False),
+            "quit": self.quit, "toggle_pause": p.toggle_pause,
+            "previous_file": self.previous_file, "next_file": self.next_file,
+            "back_adjustable": lambda: self.jump(-self.adjustable.seconds),
+            "forward_adjustable": lambda: self.jump(self.adjustable.seconds),
+            "adjustable_longer": lambda: self.step_adjustable(+1),
+            "adjustable_shorter": lambda: self.step_adjustable(-1),
+            "volume_up": lambda: self.change_volume(+self.config.volume_step),
+            "volume_down": lambda: self.change_volume(-self.config.volume_step),
+            "faster": lambda: self.change_speed(+self.config.speed_step),
+            "slower": lambda: self.change_speed(-self.config.speed_step),
+            "reset_speed": self.reset_speed,
+            "set_loop_start": self.set_loop_start, "set_loop_end": self.set_loop_end, "clear_loop": self.clear_loop,
+            "go_start": lambda: p.seek_to(0),
+            "next_chapter": self.next_chapter, "previous_chapter": self.previous_chapter,
+            "add_bookmark": self.add_bookmark, "next_bookmark": self.next_bookmark,
+            "previous_bookmark": self.previous_bookmark, "delete_bookmark": self.delete_bookmark,
+            "say_elapsed": self.say_elapsed, "say_remaining": self.say_remaining, "say_duration": self.say_duration,
+            "say_file": self.say_file, "say_chapter": self.say_chapter, "say_chapter_count": self.say_chapter_count,
+            "next_theme": self.next_theme,
+            "text_bigger": lambda: self.change_text_size(+1), "text_smaller": lambda: self.change_text_size(-1),
+            "help": self.show_help, "about": lambda: menus.show_about(self.hwnd),
+        }
+        for name, modifier in (("plain", ""), ("shift", "shift"), ("ctrl", "ctrl"), ("alt", "alt")):
+            commands["back_" + name] = lambda s=j[modifier]: self.jump(-s)
+            commands["forward_" + name] = lambda s=j[modifier]: self.jump(s)
+        for theme in display.THEMES:
+            commands["theme_" + theme] = lambda t=theme: self.set_theme(t)
+        for size in range(len(display.TEXT_SIZES)):
+            commands[f"text_{size}"] = lambda s=size: self.set_text_size(s)
+        return commands
 
     # ----- files -----
 
@@ -229,6 +340,7 @@ class App:
         self.player.load(self.current, start)
         self.loaded_path = self.current
         self.loop_start = None
+        self.loop_range = None
         return start
 
     def _say_resumed(self, position):
@@ -272,14 +384,38 @@ class App:
             speech.speak("No files on the clipboard")
             return
         if replace or not self.current:
-            self.playlist.replace(files)
-            count = len(self.playlist)
-            speech.speak(_name(self.current) if count == 1 else f"{count} files")
-            self.play_current()
+            self._play_new_list(files)
         else:
             added = self.playlist.append(files)
             speech.speak("Already in the list" if not added else
                          "Added 1 file" if added == 1 else f"Added {added} files")
+
+    def open_files(self):
+        files = playlist.expand(menus.ask_for_files(self.hwnd))
+        if files:
+            self._play_new_list(files)
+
+    def open_folder(self):
+        folder = menus.ask_for_folder(self.hwnd)
+        if not folder:
+            return
+        files = playlist.expand([folder])
+        if files:
+            self._play_new_list(files)
+        else:
+            speech.speak("Nothing playable in that folder")
+
+    def show_help(self):
+        if self.help and self.help.open:
+            self.help.bring_forward()
+        else:
+            self.help = menus.HelpWindow(self.hwnd, menus.help_text(self.config), self.scale)
+
+    def _play_new_list(self, files):
+        self.playlist.replace(files)
+        count = len(self.playlist)
+        speech.speak(_name(self.current) if count == 1 else f"{count} files")
+        self.play_current()
 
     def next_file(self):
         self.direction = +1
@@ -412,6 +548,7 @@ class App:
         if position is None:
             return
         self.loop_start = position
+        self.loop_range = None
         self.player.clear_loop()
         speech.speak("Loop start")
 
@@ -424,10 +561,12 @@ class App:
             speech.speak("Loop end must be after loop start")
             return
         self.player.set_loop(start, position)
+        self.loop_range = (start, position)
         speech.speak("Loop on")
 
     def clear_loop(self):
         self.loop_start = None
+        self.loop_range = None
         self.player.clear_loop()
         speech.speak("Loop off")
 
@@ -519,6 +658,134 @@ class App:
         else:
             speech.speak(_name(self.current))
 
+    # ----- what the window shows -----
+
+    @property
+    def scale(self):
+        return display.TEXT_SIZES[self.text_size] * self.dpi / 96
+
+    def _view(self):
+        """Everything on screen right now, as one value that can be compared."""
+        if not self.current:
+            return display.View(APP_NAME, "", "", None, None, False, False, 0, 1.0, 0, None, (), (),
+                                "No file.  Press Ctrl+V to paste files copied in Explorer.")
+        p = self.player
+        position, duration = p.position, p.duration
+        chapters = p.chapters if duration else []
+        chapter = ""
+        if chapters and position is not None:
+            index = marks.index_at([c[0] for c in chapters], position)
+            if index >= 0:
+                chapter = chapters[index][1] or f"Chapter {index + 1}"
+                chapter += f"  ({index + 1} of {len(chapters)})"
+        ended = bool(duration) and p.at_end
+        return display.View(
+            name=_name(self.current),
+            place=self.playlist.place if len(self.playlist) > 1 else "",
+            chapter=chapter,
+            position=None if position is None else round(position * 4) / 4,
+            duration=duration,
+            playing=not p.paused and not ended,
+            ended=ended,
+            volume=p.volume,
+            speed=p.speed,
+            jump=self.adjustable.seconds,
+            loop=self.loop_range,
+            chapters=tuple(c[0] for c in chapters),
+            bookmarks=tuple(self.store.get_bookmarks(self.current)),
+            message="",
+            pressed=self.mouse_down if self.mouse_down != "bar" else None,
+        )
+
+    def refresh(self, force=False):
+        """Repaint if what should be on screen has changed."""
+        if not self.hwnd or user32.IsIconic(self.hwnd):
+            return
+        view = self._view()
+        if force or view != self.shown:
+            self.shown = view
+            user32.InvalidateRect(self.hwnd, None, False)
+
+    def _fit_window(self):
+        """Size the window to fit its contents at the current text size."""
+        width = int(round(display.WIDTH * self.scale))
+        rect = wt.RECT(0, 0, width, display.layout(width, self.scale)["height"])
+        user32.AdjustWindowRectExForDpi(ctypes.byref(rect), WS_OVERLAPPEDWINDOW, True, 0, self.dpi)  # True: has a menu
+        user32.SetWindowPos(self.hwnd, None, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+
+    def next_theme(self):
+        self.set_theme(display.THEMES[(display.THEMES.index(self.theme) + 1) % len(display.THEMES)])
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.store.set_view("theme", theme)
+        self.menu.mark(self.theme, self.text_size)
+        speech.speak(display.THEME_NAMES[theme] + " theme")
+        self.refresh(force=True)
+
+    def change_text_size(self, direction):
+        self.set_text_size(min(len(display.TEXT_SIZES) - 1, max(0, self.text_size + direction)))
+
+    def set_text_size(self, size):
+        if size != self.text_size:
+            self.text_size = size
+            self.store.set_view("text_size", size)
+            self.menu.mark(self.theme, self.text_size)
+            self._fit_window()
+            self.refresh(force=True)
+        speech.speak(display.TEXT_SIZE_NAMES[size])
+
+    # ----- mouse -----
+
+    def _parts(self):
+        client = wt.RECT()
+        user32.GetClientRect(self.hwnd, ctypes.byref(client))
+        return display.layout(client.right, self.scale)
+
+    def _seek_to_x(self, parts, x):
+        duration = self.player.duration
+        if self.current and duration:
+            # Land a little short of the very end, so the last moment is heard before the file ends.
+            seconds = min(display.bar_seconds(parts["bar"], x, duration), max(0.0, duration - 0.5))
+            self.player.seek_to(seconds)
+
+    def _mouse(self, msg, x, y):
+        parts = self._parts()
+        if msg in (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK):
+            self.mouse_down = display.hit(parts, x, y, self.scale)
+            if self.mouse_down:
+                user32.SetCapture(self.hwnd)  # keep getting the mouse if it is dragged off the window
+            if self.mouse_down == "bar":
+                self._seek_to_x(parts, x)
+        elif msg == WM_MOUSEMOVE:
+            if self.mouse_down == "bar":
+                self._seek_to_x(parts, x)
+        elif msg == WM_LBUTTONUP:
+            down, self.mouse_down = self.mouse_down, None
+            if down:
+                user32.ReleaseCapture()
+            # A button acts on release, and only if the mouse is still on it.
+            if down and down != "bar" and display.hit(parts, x, y, self.scale) == down:
+                {"previous": self.previous_file, "play": self.player.toggle_pause, "next": self.next_file}[down]()
+
+    def _dropped(self, drop):
+        try:
+            count = shell32.DragQueryFileW(drop, 0xFFFFFFFF, None, 0)
+            paths = []
+            for index in range(count):
+                buffer = ctypes.create_unicode_buffer(shell32.DragQueryFileW(drop, index, None, 0) + 1)
+                shell32.DragQueryFileW(drop, index, buffer, len(buffer))
+                paths.append(buffer.value)
+        finally:
+            shell32.DragFinish(drop)
+        files = playlist.expand(paths)
+        if files:
+            self.take_foreground()
+            self._play_new_list(files)
+        else:
+            speech.speak("Nothing playable was dropped")
+
     # ----- window plumbing -----
 
     def _register_hotkeys(self):
@@ -566,26 +833,80 @@ class App:
     def _on_message(self, hwnd, msg, wparam, lparam):
         try:
             if msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                if wparam == VK_MENU and not lparam & 0x40000000:
+                    self.alt_used = False  # a fresh press of Alt
                 action = self.keys.get((_modifiers(), wparam))
                 if action:
+                    if msg == WM_SYSKEYDOWN:
+                        self.alt_used = True
                     action()
+                    self.refresh()
                     return 0
+            elif msg == WM_SYSCOMMAND and (wparam & 0xFFF0) == SC_KEYMENU and lparam == 0 and self.alt_used:
+                # Alt was let go after Alt+arrow and the like: do not jump into the menus.
+                self.alt_used = False
+                return 0
+            elif msg == WM_COMMAND and (wparam >> 16) == 0:
+                action = self.commands.get(self.menu.actions.get(wparam & 0xFFFF))
+                if action:
+                    action()
+                    self.refresh()
+                return 0
+            elif msg == WM_TIMER:
+                self.refresh()
+                return 0
+            elif msg == WM_PAINT:
+                self.painter.paint(hwnd, self.shown or self._view(), self.theme, self.scale)
+                return 0
+            elif msg == WM_ERASEBKGND:
+                return 1  # the paint covers everything; erasing first would flicker
+            elif msg in (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE):
+                if msg != WM_MOUSEMOVE or self.mouse_down:
+                    x = ctypes.c_short(lparam & 0xFFFF).value
+                    y = ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                    self._mouse(msg, x, y)
+                    self.refresh()
+                return 0
+            elif msg == WM_CAPTURECHANGED:
+                self.mouse_down = None
+                self.refresh()
+            elif msg == WM_MOUSEWHEEL:
+                notches = ctypes.c_short((wparam >> 16) & 0xFFFF).value / 120
+                if notches:
+                    self.change_volume(self.config.volume_step * (1 if notches > 0 else -1))
+                    self.refresh()
+                return 0
+            elif msg == WM_DROPFILES:
+                self._dropped(wparam)
+                self.refresh()
+                return 0
             elif msg == WM_HOTKEY:
                 action = self.hotkeys.get(wparam)
                 if action:
                     action()
+                    self.refresh()
                 return 0
             elif msg == WM_COPYDATA:
                 paths = handoff.read_copydata(lparam)
                 if paths is not None:
                     self.open_paths(paths)
+                    self.refresh()
                     return 1
             elif msg == WM_APP_FILE_ENDED:
                 self._file_ended(bool(wparam))
+                self.refresh()
                 return 0
             elif msg == WM_APP_LOAD_FAILED:
                 self._load_failed()
+                self.refresh()
                 return 0
+            elif msg == WM_DPICHANGED:
+                self.dpi = wparam & 0xFFFF
+                self._fit_window()
+                self.refresh(force=True)
+                return 0
+            elif msg in (WM_SYSCOLORCHANGE, WM_SETTINGCHANGE):
+                self.refresh(force=True)  # Windows' theme or high-contrast mode may have changed
             elif msg == WM_DESTROY:
                 self._remember_position()
                 user32.PostQuitMessage(0)
@@ -597,6 +918,12 @@ class App:
     def run(self, close_player=True):
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            try:
+                if self.help and self.help.wants(msg):
+                    self.help.close()  # Escape or F1 in the key list closes it
+                    continue
+            except Exception:
+                log.exception("error in the key list window")  # never let it take playback down
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
         if close_player:

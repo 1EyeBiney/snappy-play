@@ -137,6 +137,16 @@ Each phase ends with something you can try with NVDA.
 - Fix whatever you found awkward in daily use.
 - A short README listing the keys.
 
+### Phase 9: Visual display, mouse and menus (agreed 2026-12-26)
+
+For sighted and low-vision users. Speech and every existing key stay exactly as they are; nothing drawn is a keyboard focus stop.
+
+- Step 1, display (done 2026-12-26): file name, place in list, chapter, progress bar with chapter, bookmark and loop marks, times, three buttons, status line. Themes: Dark, Light, High contrast, Follow Windows (Ctrl+T cycles). Text sizes: Normal, Large, Extra large (Ctrl+Plus, Ctrl+Minus). Both are saved in state.json. Windows' own high-contrast mode always wins.
+- Step 2, mouse (done 2026-12-26; dropping files not machine-tested): click or drag the bar to seek, click the buttons, wheel for volume, drag files onto the window.
+- Step 3, menus and help (done 2026-12-26; adds Ctrl+O, Ctrl+Shift+O and a sixth menu, Speak): a standard menu bar (File, Playback, Go to, View, Help) showing each shortcut, and F1 for the key list in a read-only text window.
+
+Also on 2026-12-26: the launcher gained publisher and copyright details and an icon (launcher/SnappyPlay.ico, drawn with tools/make_icon.py), after Windows security blocked it on another computer. Cause not yet confirmed.
+
 ## Later ideas
 
 Considered and declined on 2026-11-06: Delete to recycle the current file, Ctrl+C to copy its path, a key to open its folder, WAV cue points as chapters, and a different phrase for backward jumps.

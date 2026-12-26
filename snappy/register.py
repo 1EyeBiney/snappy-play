@@ -38,8 +38,10 @@ def compile_launcher(exe_path):
     if not compilers:
         raise SystemExit("Cannot find the C# compiler (csc.exe) that normally comes with Windows.")
     source = os.path.join(ROOT, "launcher", "SnappyPlay.cs")
+    icon = os.path.join(ROOT, "launcher", "SnappyPlay.ico")
     result = subprocess.run(
-        [compilers[-1], "/nologo", "/target:winexe", "/optimize+", f"/out:{exe_path}", source],
+        [compilers[-1], "/nologo", "/target:winexe", "/optimize+", f"/win32icon:{icon}",
+         f"/out:{exe_path}", source],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
