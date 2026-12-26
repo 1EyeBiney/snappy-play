@@ -9,3 +9,7 @@ bin/libmpv-2.dll
 # Built and written by "python -m snappy.register"; specific to this machine.
 Snappy Play.exe
 launcher.cfg
+
+# Packaging output (tools/build_dist.py)
+build/
+dist/

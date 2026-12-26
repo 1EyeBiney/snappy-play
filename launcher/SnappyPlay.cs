@@ -3,7 +3,8 @@
 // If Snappy Play is already running, the files are handed straight to it and
 // Python is never started. Otherwise this starts Python with snappy_play.pyw.
 //
-// Built by "python -m snappy.register" using the C# compiler that ships with Windows.
+// Built by "python -m snappy.register" (development) or tools/build_dist.py (installer),
+// using the C# compiler that ships with Windows.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -105,10 +106,18 @@ static class Launcher
         if (!File.Exists(script))
             throw new FileNotFoundException("Cannot find " + script);
 
-        // launcher.cfg holds the full path of pythonw.exe, written when registering.
+        // Which Python to use, in order:
+        // 1. A copy bundled in the "python" folder beside this exe (installed version).
+        // 2. The path in launcher.cfg, written by "python -m snappy.register" (development).
+        // 3. Whatever pythonw.exe is on the PATH.
         string pythonw = "pythonw.exe";
+        string bundled = Path.Combine(folder, "python", "pythonw.exe");
         string config = Path.Combine(folder, "launcher.cfg");
-        if (File.Exists(config))
+        if (File.Exists(bundled))
+        {
+            pythonw = bundled;
+        }
+        else if (File.Exists(config))
         {
             string configured = File.ReadAllText(config).Trim();
             if (File.Exists(configured))

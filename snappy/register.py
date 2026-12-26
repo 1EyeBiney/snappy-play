@@ -31,28 +31,29 @@ EXE_PATH = os.path.join(ROOT, EXE_NAME)
 APPLICATION_KEY = rf"{CLASSES}\Applications\{EXE_NAME}"
 
 
-def build_launcher():
-    """Build Snappy Play.exe, the program Explorer starts, and note where Python is.
-
-    Uses the C# compiler that is part of Windows itself.
-    """
-    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    if not os.path.exists(pythonw):
-        raise SystemExit(f"Cannot find pythonw.exe next to {sys.executable}")
-    with open(os.path.join(ROOT, "launcher.cfg"), "w", encoding="utf-8") as f:
-        f.write(pythonw + "\n")
-
+def compile_launcher(exe_path):
+    """Compile launcher/SnappyPlay.cs with the C# compiler that is part of Windows."""
     windows = os.environ.get("SystemRoot", r"C:\Windows")
     compilers = sorted(glob.glob(os.path.join(windows, r"Microsoft.NET\Framework64\v4*\csc.exe")))
     if not compilers:
         raise SystemExit("Cannot find the C# compiler (csc.exe) that normally comes with Windows.")
     source = os.path.join(ROOT, "launcher", "SnappyPlay.cs")
     result = subprocess.run(
-        [compilers[-1], "/nologo", "/target:winexe", "/optimize+", f"/out:{EXE_PATH}", source],
+        [compilers[-1], "/nologo", "/target:winexe", "/optimize+", f"/out:{exe_path}", source],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        raise SystemExit(f"Building {EXE_NAME} failed:\n{result.stdout}{result.stderr}")
+        raise SystemExit(f"Building {os.path.basename(exe_path)} failed:\n{result.stdout}{result.stderr}")
+
+
+def build_launcher():
+    """Build Snappy Play.exe in the project folder, and note where Python is."""
+    pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.exists(pythonw):
+        raise SystemExit(f"Cannot find pythonw.exe next to {sys.executable}")
+    with open(os.path.join(ROOT, "launcher.cfg"), "w", encoding="utf-8") as f:
+        f.write(pythonw + "\n")
+    compile_launcher(EXE_PATH)
 
 
 def command_line():
