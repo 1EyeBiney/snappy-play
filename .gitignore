@@ -16,3 +16,6 @@ dist/
 
 # Icon drafts from tools/make_icon.py; the chosen one is launcher/SnappyPlay.ico.
 launcher/icon-candidates/
+
+# Personal notes, not part of the project.
+z.archive/

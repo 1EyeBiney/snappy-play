@@ -3,11 +3,13 @@
     python tools/make_icon.py draw NAME "prompt text"     makes launcher/icon-candidates/NAME.jpg (about 5 cents)
     python tools/make_icon.py ico  PICTURE                writes launcher/SnappyPlay.ico from a square picture
 
-The Gemini key is read from the Keyboard Commander project and is never copied or printed.
+Drawing needs a Gemini API key. Put the path of a text file holding the key in the
+environment variable GEMINI_KEY_FILE. The key is never copied or printed.
 """
 import base64
 import io
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -18,13 +20,15 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 CANDIDATES = ROOT / "launcher" / "icon-candidates"
 ICO = ROOT / "launcher" / "SnappyPlay.ico"
-KEY_FILE = Path("C:/nbs/kc/voice/gemini_key.txt")
+KEY_FILE = os.environ.get("GEMINI_KEY_FILE", "")
 MODEL = "gemini-nano-banana-3"
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 
 def draw(name, prompt):
-    key = KEY_FILE.read_text(encoding="utf-8-sig").strip()
+    if not KEY_FILE:
+        raise SystemExit("Set GEMINI_KEY_FILE to the path of a text file holding a Gemini API key.")
+    key = Path(KEY_FILE).read_text(encoding="utf-8-sig").strip()
     body = json.dumps({"model": MODEL, "input": [{"type": "text", "text": prompt}],
                        "response_format": {"type": "image", "mime_type": "image/jpeg", "aspect_ratio": "1:1",
                                            "image_size": "1K"}}).encode()

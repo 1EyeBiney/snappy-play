@@ -1,0 +1,15 @@
+# Changes
+
+## 1.0.1, 26 December 2026
+
+- A visual display: file name, current chapter, a progress bar with marks for chapters, bookmarks and the loop, the times, and the playback state.
+- Themes for low vision: Dark, Light, High contrast, or Follow Windows (Ctrl+T), and three text sizes (Ctrl+Plus, Ctrl+Minus).
+- Mouse support: click or drag on the progress bar, click the buttons, turn the wheel for volume, drop files on the window.
+- A menu bar listing every command with its key.
+- F1 opens the full key list in a text window.
+- Open files (Ctrl+O) and Open folder (Ctrl+Shift+O).
+- The program has its own icon and carries publisher details.
+
+## 1.0.0, 26 December 2026
+
+- First public release: keyboard-only playback with speech through NVDA and JAWS, variable jumps, chapters, bookmarks, loop, resume, speed control, paste from Explorer, global hotkeys, and an installer.

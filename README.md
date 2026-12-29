@@ -1,17 +1,36 @@
 # Snappy Play
 
-A light, fast, keyboard-only audio previewer for Windows, built for screen reader users. It has no visual interface: every function is a key press and all feedback is spoken through your screen reader. It works with NVDA and JAWS.
+A light, fast audio previewer for Windows, built first for screen reader users. Every function is a key press, and everything it tells you is spoken through NVDA or JAWS. It opens almost instantly, takes focus reliably, and gets out of the way.
+
+It also has a simple, high-contrast window with a mouse-friendly progress bar and menus, so sighted and low-vision people can use it too.
 
 It plays any audio format, and the audio track of video files, using the mpv library.
 
+![The Snappy Play window in its dark theme: a menu bar, the file name "Tech Tuesday - Episode 12.mp3" in large white text, the chapter name beneath it, a wide progress bar partly filled in gold with tick marks at each chapter, elapsed and remaining time, three large buttons for previous, pause and next, and a status line reading Playing, Volume 100%, Speed 1x, Jump 0:10.](docs/screenshot.png)
+
+## What it does
+
+- Starts playing in a fraction of a second.
+- Jumps of 1 second, 5 seconds, 30 seconds and 5 minutes on the arrow keys, plus a jump whose length you set on the fly. Each jump is announced.
+- Speaks the elapsed time, time remaining, length, file name and chapter on request.
+- Chapters, including markers exported from Reaper into MP3 files.
+- Bookmarks, an A to B loop, and resume for long files.
+- Speed control that keeps the pitch.
+- Select several files in Explorer and press Enter, or copy them and press Ctrl+V in Snappy Play.
+- Global hotkeys that work from any program.
+- Dark, light and high-contrast themes, and three text sizes.
+- Every command is also in the menus, and F1 lists every key.
+
+It collects nothing and makes no network connections.
+
 ## Installing
 
-1. Download `Snappy Play Setup` from the Releases page: https://github.com/1EyeBiney/snappy-play/releases
-2. Run it. Windows may show "Windows protected your PC", because the installer is not signed. Choose "More info", then "Run anyway".
+1. Download the installer, `Snappy.Play.Setup`, from the latest release: https://github.com/1EyeBiney/snappy-play/releases/latest
+2. Run it. Your browser may say the file is not commonly downloaded, and Windows may show "Windows protected your PC". Both happen because the installer is new and not signed. In the Windows message choose "More info", then "Run anyway".
 3. The installer needs no administrator rights. It installs for your user account only and adds Snappy Play to Explorer's Open With list.
 4. To make it the default for a file type: select a file in Explorer, open the context menu, choose Open with, then Choose another app, pick Snappy Play, and choose Always.
 
-It needs 64-bit Windows 10 or 11, and NVDA or JAWS running for speech. Nothing else has to be installed: it brings its own copy of Python and the mpv player library.
+It needs 64-bit Windows 10 or 11. For speech it needs NVDA or JAWS running; without one of them it still plays and shows everything on screen, but says nothing. Nothing else has to be installed: it brings its own copy of Python and the mpv player library.
 
 To remove it, uninstall Snappy Play from Windows Settings, Apps, Installed apps.
 
@@ -89,11 +108,18 @@ Global hotkeys, which work while another program has focus:
 - A file of 10 minutes or more reopens where you left off.
 - Opening or pasting a folder plays every audio and video file in it, including subfolders.
 
+## Problems and questions
+
+- **Windows security blocks it after installing.** This has happened on one computer. Snappy Play is a new program without a paid code-signing certificate, and some Windows security settings, such as Smart App Control, refuse programs like that. If it happens to you, please report the exact wording of the message.
+- **It is silent.** Speech comes from NVDA or JAWS, so one of them has to be running. JAWS support is newer and less tested than NVDA.
+- **A key does nothing.** Another program, or your screen reader, may have claimed that key. The global hotkeys can be changed or turned off in the settings file.
+- **Anything else.** Report problems and ideas on the Issues page: https://github.com/1EyeBiney/snappy-play/issues
+
 ## Settings and saved data
 
 Both live in `%APPDATA%\Snappy Play`:
 - `config.ini`: settings, with a comment above each one. Created on first run. Restart Snappy Play after changing it.
-- `state.json`: bookmarks and resume positions.
+- `state.json`: bookmarks, resume positions, and the chosen theme and text size.
 - `error.log`: anything that went wrong.
 
 ## Working on the code
@@ -122,10 +148,11 @@ If this folder is moved, run `python -m snappy.register` again from the new loca
 ## Layout
 
 - `snappy_play.pyw`: the launcher script.
-- `snappy/`: the program. `window.py` holds the window and all key handling; `player.py` wraps mpv.
+- `snappy/`: the program. `window.py` holds the window and all key handling; `player.py` wraps mpv; `display.py` draws the window; `menus.py` holds the menu bar, the Open dialogs and the key list.
 - `launcher/SnappyPlay.cs`: source of `Snappy Play.exe`, the small program Explorer starts.
 - `bin/`: the mpv library and NVDA's controller client.
-- `tools/build_dist.py`: builds the installable version.
+- `tools/build_dist.py`: builds the installable version. `tools/make_icon.py` drew the icon.
+- `CHANGELOG.md`: what changed in each version.
 - `tests/`: automated tests for the parts that need no audio or window.
 - `PLAN.md`: the original design and build plan.
 
