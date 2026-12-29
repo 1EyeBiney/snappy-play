@@ -1,5 +1,10 @@
 # Changes
 
+## 1.0.2, 29 December 2026
+
+- Question mark speaks a short reminder of the main keys.
+- The Help menu can open the key list on the web.
+
 ## 1.0.1, 26 December 2026
 
 - A visual display: file name, current chapter, a progress bar with marks for chapters, bookmarks and the loop, the times, and the playback state.

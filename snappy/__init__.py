@@ -5,7 +5,7 @@ License, version 3 or later; see the file LICENSE.
 """
 import os
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 APP_NAME = "Snappy Play"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

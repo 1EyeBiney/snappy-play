@@ -83,6 +83,8 @@ Bookmarks, saved per file:
 Menus and help:
 - Alt: the menu bar. Every command is in the menus, with its key beside it.
 - F1: the key list, in a text window you can read line by line. Escape closes it.
+- Question mark: a short spoken reminder of the main keys.
+- Help menu, Key list on the web: opens this page's key list in your browser.
 - Ctrl+O: open files. Ctrl+Shift+O: open a folder.
 
 The window, for sighted and low-vision users:
@@ -111,7 +113,7 @@ Global hotkeys, which work while another program has focus:
 ## Problems and questions
 
 - **Windows security blocks it after installing.** This has happened on one computer. Snappy Play is a new program without a paid code-signing certificate, and some Windows security settings, such as Smart App Control, refuse programs like that. If it happens to you, please report the exact wording of the message.
-- **It is silent.** Speech comes from NVDA or JAWS, so one of them has to be running. JAWS support is newer and less tested than NVDA.
+- **It is silent.** Speech comes from NVDA or JAWS, so one of them has to be running.
 - **A key does nothing.** Another program, or your screen reader, may have claimed that key. The global hotkeys can be changed or turned off in the settings file.
 - **Anything else.** Report problems and ideas on the Issues page: https://github.com/1EyeBiney/snappy-play/issues
 

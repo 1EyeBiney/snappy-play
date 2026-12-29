@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -88,7 +89,7 @@ def assemble(download):
         raise SystemExit(f"Missing {mpv_dll}; see README.md for where to download it.")
 
     if os.path.exists(APP_DIR):
-        shutil.rmtree(APP_DIR)
+        remove_tree(APP_DIR)
     os.makedirs(APP_DIR)
 
     # The program.
@@ -220,6 +221,18 @@ Type: filesandordirs; Name: "{{app}}\\python\\Lib\\site-packages\\__pycache__"
     with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(script)
     return path
+
+
+def remove_tree(path):
+    """Delete a folder, waiting out the brief lock Windows security scanning can hold on it."""
+    for attempt in range(90):
+        try:
+            shutil.rmtree(path)
+            return
+        except PermissionError:
+            if attempt == 89:
+                raise
+            time.sleep(1)
 
 
 def folder_size_mb(path):

@@ -136,6 +136,8 @@ def menu_spec(config):
         ]),
         ("&Help", [
             ("&Key list", "F1", "help"),
+            ("&Main keys, spoken", "?", "say_keys"),
+            ("Key list on the &web", "", "web_help"),
             ("&About Snappy Play", "", "about"),
         ]),
     ]
@@ -197,6 +199,8 @@ comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
 shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
 shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
 shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wt.LPWSTR]
+shell32.ShellExecuteW.restype = wt.HINSTANCE
+shell32.ShellExecuteW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int]
 ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
 ole32.CoInitialize.argtypes = [ctypes.c_void_p]
 
@@ -255,6 +259,17 @@ def ask_for_folder(owner):
 
 
 # ----- About and the key list -----
+
+KEYS_URL = "https://github.com/1EyeBiney/snappy-play#keys"
+
+SPOKEN_KEYS = ("Space, play or pause. Left and Right, jump. Page Up and Page Down, previous and next file. "
+               "T, elapsed time. R, time remaining. Escape, quit. "
+               "Press F1 for the full key list, or Alt for the menus.")
+
+
+def open_keys_on_the_web(owner):
+    shell32.ShellExecuteW(owner, "open", KEYS_URL, None, None, 1)
+
 
 def show_about(owner):
     user32.MessageBoxW(owner, (
@@ -324,6 +339,7 @@ def help_text(config):
         "Ctrl+Plus, Ctrl+Minus: bigger, smaller text.",
         "Alt: the menus, which list every command.",
         "F1: this list.",
+        "Question mark: a short spoken reminder of the main keys.",
         "",
         "WHILE ANOTHER PROGRAM HAS FOCUS",
     ]

@@ -93,6 +93,7 @@ WM_SYSCOLORCHANGE, WM_SETTINGCHANGE, WM_SETICON = 0x0015, 0x001A, 0x0080
 WM_TIMER, WM_DPICHANGED = 0x0113, 0x02E0
 WM_COMMAND, WM_SYSCOMMAND, SC_KEYMENU = 0x0111, 0x0112, 0xF100
 VK_F1 = 0x70
+VK_SLASH = 0xBF  # the slash and question mark key
 CS_VREDRAW, CS_HREDRAW = 0x1, 0x2
 WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK = 0x0200, 0x0201, 0x0202, 0x0203
 WM_MOUSEWHEEL, WM_CAPTURECHANGED, WM_DROPFILES = 0x020A, 0x0215, 0x0233
@@ -260,6 +261,8 @@ class App:
             ("ctrl", ord("O")): self.open_files,
             ("ctrl+shift", ord("O")): self.open_folder,
             ("", VK_F1): self.show_help,
+            ("shift", VK_SLASH): self.say_keys,  # question mark
+            ("", VK_SLASH): self.say_keys,       # and slash, for when Shift is forgotten
         }
         for modifier in ("ctrl", "ctrl+shift"):   # plus is Shift+= on many keyboards
             for vk in (VK_ADD, VK_PLUS):
@@ -300,6 +303,7 @@ class App:
             "next_theme": self.next_theme,
             "text_bigger": lambda: self.change_text_size(+1), "text_smaller": lambda: self.change_text_size(-1),
             "help": self.show_help, "about": lambda: menus.show_about(self.hwnd),
+            "say_keys": self.say_keys, "web_help": lambda: menus.open_keys_on_the_web(self.hwnd),
         }
         for name, modifier in (("plain", ""), ("shift", "shift"), ("ctrl", "ctrl"), ("alt", "alt")):
             commands["back_" + name] = lambda s=j[modifier]: self.jump(-s)
@@ -404,6 +408,9 @@ class App:
             self._play_new_list(files)
         else:
             speech.speak("Nothing playable in that folder")
+
+    def say_keys(self):
+        speech.speak(menus.SPOKEN_KEYS)
 
     def show_help(self):
         if self.help and self.help.open:

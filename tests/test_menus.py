@@ -45,6 +45,12 @@ class Menus(unittest.TestCase):
         text = menus.help_text(self.config)
         self.assertIn("Ctrl+Alt+Shift+P: play or pause.", text)
         self.assertIn("Left, Right: 5 seconds.", text)
+        self.assertIn("Question mark", text)
+
+    def test_spoken_summary_points_to_the_full_list(self):
+        self.assertIn("F1", menus.SPOKEN_KEYS)
+        self.assertIn("Alt", menus.SPOKEN_KEYS)
+        self.assertTrue(menus.KEYS_URL.startswith("https://github.com/1EyeBiney/snappy-play"))
 
 
 if __name__ == "__main__":
