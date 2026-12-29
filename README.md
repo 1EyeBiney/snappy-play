@@ -69,6 +69,7 @@ Spoken information:
 Files:
 - Ctrl+V: play the files or folder copied in Explorer, replacing the list.
 - Ctrl+Shift+V: add the copied files to the end of the list.
+- S: shuffle on or off. On plays the list in random order, starting from the current file; off returns to name order. Shuffle is off each time Snappy Play starts.
 
 Loop:
 - Left bracket: set the loop start.
@@ -85,7 +86,7 @@ Menus and help:
 - F1: the key list, in a text window you can read line by line. Escape closes it.
 - Question mark: a short spoken reminder of the main keys.
 - Help menu, Key list on the web: opens this page's key list in your browser.
-- Ctrl+O: open files. Ctrl+Shift+O: open a folder.
+- Ctrl+O: open files. Ctrl+Shift+O: open a folder; browse to it, or paste its path.
 
 The window, for sighted and low-vision users:
 - Ctrl+T: next colour theme: Dark, Light, High contrast, Follow Windows.
@@ -108,7 +109,7 @@ Global hotkeys, which work while another program has focus:
 - Files opened together play in name order, with track 2 before track 10.
 - At the end of a file the next one starts. Opening a new selection replaces the list.
 - A file of 10 minutes or more reopens where you left off.
-- Opening or pasting a folder plays every audio and video file in it, including subfolders.
+- Opening or pasting a folder plays every audio and video file in it, including subfolders. A very large folder takes a while to search: Snappy Play says "Searching", then the number of files found every 5 seconds, and Escape cancels the search instead of quitting. The search stops at 10,000 files and plays those; change `folder_file_limit` in `config.ini` for a different limit.
 
 ## Problems and questions
 

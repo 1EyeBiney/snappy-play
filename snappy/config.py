@@ -21,6 +21,8 @@ announce_jumps = yes
 announce_file_names = yes
 # Files at least this many minutes long reopen where you left off.
 resume_minimum_minutes = 10
+# The most files taken from a folder and its subfolders. The search stops there.
+folder_file_limit = 10000
 # How much Up and Down change the volume, in percent.
 volume_step = 5
 # How much Alt+Up and Alt+Down change the speed.
@@ -135,6 +137,7 @@ class Config:
         self.announce_jumps = get("general", "announce_jumps", yes_no)
         self.announce_file_names = get("general", "announce_file_names", yes_no)
         self.resume_minimum_seconds = get("general", "resume_minimum_minutes", positive(float)) * 60
+        self.folder_file_limit = get("general", "folder_file_limit", positive(int))
         self.volume_step = get("general", "volume_step", positive(int))
         self.speed_step = get("general", "speed_step", positive(float))
 

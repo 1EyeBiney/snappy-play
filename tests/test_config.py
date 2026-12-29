@@ -38,6 +38,7 @@ class ConfigValues(unittest.TestCase):
         self.assertTrue(c.announce_jumps)
         self.assertTrue(c.announce_file_names)
         self.assertEqual(c.resume_minimum_seconds, 600)
+        self.assertEqual(c.folder_file_limit, 10000)
         self.assertEqual(c.jumps, {"": 5, "shift": 1, "ctrl": 30, "alt": 300})
         self.assertEqual(c.adjustable_start, 10)
         self.assertEqual(c.adjustable_steps, [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800])

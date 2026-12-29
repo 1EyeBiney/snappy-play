@@ -90,17 +90,17 @@ def assemble(download):
 
     if os.path.exists(APP_DIR):
         remove_tree(APP_DIR)
-    os.makedirs(APP_DIR)
+    os.makedirs(APP_DIR, exist_ok=True)
 
     # The program.
     shutil.copy2(os.path.join(ROOT, "snappy_play.pyw"), APP_DIR)
-    os.makedirs(os.path.join(APP_DIR, "snappy"))
+    os.makedirs(os.path.join(APP_DIR, "snappy"), exist_ok=True)
     for name in sorted(os.listdir(os.path.join(ROOT, "snappy"))):
         if name.endswith(".py") and name not in EXCLUDED_MODULES:
             shutil.copy2(os.path.join(ROOT, "snappy", name), os.path.join(APP_DIR, "snappy"))
 
     # The libraries.
-    shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(APP_DIR, "bin"))
+    shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(APP_DIR, "bin"), dirs_exist_ok=True)
 
     # Its own Python. The ._pth file lists where that Python may import from:
     # its standard library, the program folder above it, and site-packages.
@@ -114,12 +114,12 @@ def assemble(download):
     with open(os.path.join(python_dir, pth[0]), "w", encoding="utf-8") as f:
         f.write(f"{stdlib_zip}\n.\n..\nLib\\site-packages\n")
     site_packages = os.path.join(python_dir, "Lib", "site-packages")
-    os.makedirs(site_packages)
+    os.makedirs(site_packages, exist_ok=True)
     shutil.copy2(find_mpv_module(), site_packages)
 
     # Licences of everything shipped.
     licenses = os.path.join(APP_DIR, "licenses")
-    os.makedirs(licenses)
+    os.makedirs(licenses, exist_ok=True)
     for source, name in (
         (os.path.join(ROOT, "LICENSE"), "Snappy Play and mpv - GPL.txt"),
         (os.path.join(ROOT, "THIRD-PARTY-NOTICES.md"), "Third-party notices.txt"),
@@ -224,15 +224,22 @@ Type: filesandordirs; Name: "{{app}}\\python\\Lib\\site-packages\\__pycache__"
 
 
 def remove_tree(path):
-    """Delete a folder, waiting out the brief lock Windows security scanning can hold on it."""
-    for attempt in range(90):
+    """Delete a folder, waiting out the brief lock Windows security scanning can hold on it.
+
+    Another program can keep an emptied folder open for much longer. Empty
+    folders are harmless, since the build fills them again, so only files
+    that cannot be deleted stop the build.
+    """
+    for attempt in range(15):
         try:
             shutil.rmtree(path)
             return
         except PermissionError:
-            if attempt == 89:
-                raise
             time.sleep(1)
+    shutil.rmtree(path, ignore_errors=True)  # delete everything that can be deleted
+    left = [os.path.join(folder, name) for folder, _dirs, names in os.walk(path) for name in names]
+    if left:
+        raise SystemExit(f"Could not delete {left[0]} and {len(left) - 1} more; is Snappy Play running from {path}?")
 
 
 def folder_size_mb(path):

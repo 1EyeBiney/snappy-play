@@ -5,6 +5,7 @@ know how to read.
 """
 import ctypes
 import os
+import uuid
 from ctypes import wintypes as wt
 
 from . import APP_NAME, __version__
@@ -26,6 +27,8 @@ user32.CreatePopupMenu.restype = wt.HMENU
 user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
 user32.SetMenu.argtypes = [wt.HWND, wt.HMENU]
 user32.CheckMenuRadioItem.argtypes = [wt.HMENU, wt.UINT, wt.UINT, wt.UINT, wt.UINT]
+user32.CheckMenuItem.argtypes = [wt.HMENU, wt.UINT, wt.UINT]
+MF_CHECKED = 0x8
 user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.MoveWindow.argtypes = [wt.HWND] + [ctypes.c_int] * 4 + [wt.BOOL]
 user32.SetFocus.restype = wt.HWND
@@ -78,6 +81,7 @@ def menu_spec(config):
             ("&Play or pause", "Space", "toggle_pause"),
             ("P&revious file", "Page Up", "previous_file"),
             ("&Next file", "Page Down", "next_file"),
+            ("S&huffle", "S", "toggle_shuffle"),
             None,
             (f"Back {jump(j[''])}", "Left", "back_plain"),
             (f"Forward {jump(j[''])}", "Right", "forward_plain"),
@@ -171,6 +175,10 @@ class MenuBar:
         user32.CheckMenuRadioItem(self.bar, i["theme_dark"], i["theme_windows"], i["theme_" + theme], 0)
         user32.CheckMenuRadioItem(self.bar, i["text_0"], i["text_2"], i[f"text_{text_size}"], 0)
 
+    def check(self, action, on):
+        """Put or remove the tick beside an on/off item."""
+        user32.CheckMenuItem(self.bar, self.ids[action], MF_CHECKED if on else 0)
+
 
 # ----- Open files, Open folder -----
 
@@ -187,25 +195,48 @@ class OPENFILENAMEW(ctypes.Structure):
     ]
 
 
-class BROWSEINFOW(ctypes.Structure):
-    _fields_ = [
-        ("hwndOwner", wt.HWND), ("pidlRoot", ctypes.c_void_p), ("pszDisplayName", wt.LPWSTR),
-        ("lpszTitle", wt.LPCWSTR), ("ulFlags", wt.UINT), ("lpfn", ctypes.c_void_p),
-        ("lParam", wt.LPARAM), ("iImage", ctypes.c_int),
-    ]
+class _GUID(ctypes.Structure):
+    _fields_ = [("value", ctypes.c_ubyte * 16)]
+
+    def __init__(self, text):
+        super().__init__((ctypes.c_ubyte * 16)(*uuid.UUID(text).bytes_le))
 
 
 comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
-shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(BROWSEINFOW)]
-shell32.SHGetPathFromIDListW.argtypes = [ctypes.c_void_p, wt.LPWSTR]
 shell32.ShellExecuteW.restype = wt.HINSTANCE
 shell32.ShellExecuteW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int]
 ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
 ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+ole32.CoCreateInstance.restype = ctypes.HRESULT
+ole32.CoCreateInstance.argtypes = [ctypes.POINTER(_GUID), ctypes.c_void_p, wt.DWORD,
+                                   ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)]
+
+
+def _com_method(index, name, *argtypes, restype=ctypes.HRESULT):
+    """A Windows COM method, by its position in the object's function table.
+
+    Call it with the object first. A failure raises OSError.
+    """
+    return ctypes.WINFUNCTYPE(restype, *argtypes)(index, name)
+
+
+_CLSID_FILE_OPEN_DIALOG = _GUID("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")
+_IID_FILE_OPEN_DIALOG = _GUID("D57C7288-D4AD-4768-BE02-9D969532D960")
+_CLSCTX_INPROC_SERVER = 0x1
+_release = _com_method(2, "Release", restype=wt.ULONG)
+_dialog_show = _com_method(3, "Show", wt.HWND)
+_dialog_set_options = _com_method(9, "SetOptions", wt.DWORD)
+_dialog_get_options = _com_method(10, "GetOptions", ctypes.POINTER(wt.DWORD))
+_dialog_set_title = _com_method(17, "SetTitle", wt.LPCWSTR)
+_dialog_set_ok_label = _com_method(18, "SetOkButtonLabel", wt.LPCWSTR)
+_dialog_get_result = _com_method(20, "GetResult", ctypes.POINTER(ctypes.c_void_p))
+_item_get_name = _com_method(5, "GetDisplayName", wt.DWORD, ctypes.POINTER(ctypes.c_void_p))
+
+FOS_PICKFOLDERS, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST = 0x20, 0x40, 0x800
+SIGDN_FILESYSPATH = 0x80058000
+ERROR_CANCELLED = -2147023673  # 0x800704C7, as a signed number
 
 OFN_HIDEREADONLY, OFN_ALLOWMULTISELECT, OFN_FILEMUSTEXIST, OFN_EXPLORER = 0x4, 0x200, 0x1000, 0x80000
-BIF_RETURNONLYFSDIRS, BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON = 0x1, 0x40, 0x200
 
 
 def split_open_result(text):
@@ -240,22 +271,34 @@ def ask_for_files(owner):
 
 
 def ask_for_folder(owner):
-    """Show the standard folder chooser. Returns the folder, or None."""
+    """Show the Open dialog set to choose a folder. Returns the folder, or None.
+
+    Its Folder box takes a typed or pasted path.
+    """
     ole32.CoInitialize(None)
-    name = ctypes.create_unicode_buffer(260)
-    info = BROWSEINFOW()
-    info.hwndOwner = owner
-    info.pszDisplayName = ctypes.cast(name, wt.LPWSTR)
-    info.lpszTitle = "Choose a folder to play"
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON
-    pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
-    if not pidl:
-        return None
+    dialog, item, name = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    ole32.CoCreateInstance(ctypes.byref(_CLSID_FILE_OPEN_DIALOG), None, _CLSCTX_INPROC_SERVER,
+                           ctypes.byref(_IID_FILE_OPEN_DIALOG), ctypes.byref(dialog))
     try:
-        path = ctypes.create_unicode_buffer(32768)
-        return path.value if shell32.SHGetPathFromIDListW(pidl, path) else None
+        options = wt.DWORD()
+        _dialog_get_options(dialog, ctypes.byref(options))
+        _dialog_set_options(dialog, options.value | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+        _dialog_set_title(dialog, "Choose a folder to play")
+        _dialog_set_ok_label(dialog, "&Play")
+        try:
+            _dialog_show(dialog, owner)
+        except OSError as error:
+            if error.winerror == ERROR_CANCELLED:
+                return None
+            raise
+        _dialog_get_result(dialog, ctypes.byref(item))
+        _item_get_name(item, SIGDN_FILESYSPATH, ctypes.byref(name))
+        return ctypes.wstring_at(name.value)
     finally:
-        ole32.CoTaskMemFree(pidl)
+        ole32.CoTaskMemFree(name)
+        if item:
+            _release(item)
+        _release(dialog)
 
 
 # ----- About and the key list -----
@@ -294,7 +337,7 @@ def help_text(config):
         "Up, Down: volume.",
         "Alt+Up, Alt+Down: faster, slower. The pitch does not change.",
         "Backspace: normal speed.",
-        "Escape: quit.",
+        "Escape: quit. While a large folder is being searched, Escape cancels the search instead.",
         "",
         "MOVING THROUGH A FILE",
         f"Left, Right: {spoken_time(j[''])}.",
@@ -316,9 +359,10 @@ def help_text(config):
         "",
         "FILES",
         "Ctrl+O: open files.",
-        "Ctrl+Shift+O: open a folder.",
+        "Ctrl+Shift+O: open a folder. Browse to it, or paste its path.",
         "Ctrl+V: play the files or folders copied in Explorer.",
         "Ctrl+Shift+V: add the copied files to the end of the list.",
+        "S: shuffle on or off. On plays the list in random order; off returns to name order.",
         "",
         "CHAPTERS",
         "Ctrl+Page Down: next chapter.",

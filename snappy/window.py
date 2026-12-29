@@ -2,6 +2,7 @@
 import ctypes
 import logging
 import os
+import threading
 import time
 from ctypes import wintypes as wt
 
@@ -66,6 +67,7 @@ user32.GetKeyState.argtypes = [ctypes.c_int]
 user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
 user32.SetTimer.restype = ctypes.c_size_t
 user32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
+user32.KillTimer.argtypes = [wt.HWND, ctypes.c_size_t]
 user32.InvalidateRect.argtypes = [wt.HWND, ctypes.c_void_p, wt.BOOL]
 user32.GetDpiForWindow.restype = wt.UINT
 user32.GetDpiForWindow.argtypes = [wt.HWND]
@@ -122,6 +124,9 @@ VK_MEDIA_NEXT, VK_MEDIA_PREVIOUS, VK_MEDIA_PLAY_PAUSE = 0xB0, 0xB1, 0xB3
 # Posted from mpv's thread so the work happens on the window's thread.
 WM_APP_FILE_ENDED = 0x8001   # wparam is 1 if it happened while paused
 WM_APP_LOAD_FAILED = 0x8002
+# Posted from the folder search's thread. wparam is the search's number.
+WM_APP_SEARCH_DONE = 0x8003
+SEARCH_TIMER, SEARCH_SPEAK_AFTER_MILLISECONDS, SEARCH_PROGRESS_MILLISECONDS = 2, 700, 5000
 
 # Files opened from Explorer arrive one process at a time. Arrivals closer
 # together than this are treated as one selection.
@@ -165,13 +170,18 @@ class App:
         self.last_arrival = float("-inf")
         self.direction = +1  # which way we last moved through the list
         self.failed_path = None
+        self.search = None  # the folder search under way, if any
+        self.limit_reached = False  # the search just finished was cut short at the limit; not yet spoken
+        self.search_number = 0
         self.adjustable = AdjustableJump(self.config.adjustable_steps, self.config.adjustable_start)
         self.hotkeys = {}
         self.keys = self._build_keys()
         self.player.on_end(self._file_ended_on_mpv_thread)
         self.player.on_load_failed(self._load_failed_on_mpv_thread)
 
-        files = playlist.expand(paths)
+        # A folder is searched once the window is up, so a big one cannot hold it back.
+        folders_first = paths if playlist.has_folder(paths) else None
+        files = [] if folders_first else playlist.expand(paths)
         if files:
             # Start the sound before building the window: sound first.
             self.playlist.replace(files)
@@ -220,6 +230,9 @@ class App:
         user32.SetForegroundWindow(self.hwnd)
         self._register_hotkeys()
         self._say_resumed(resumed)
+        if folders_first:
+            self._find_files(folders_first, lambda found: self._play_new_list(found) if found else
+                             speech.speak("Nothing playable in that folder"))
 
     # ----- keys -----
 
@@ -227,7 +240,7 @@ class App:
         p = self.player
         keys = {
             ("", VK_SPACE): p.toggle_pause,
-            ("", VK_ESCAPE): self.quit,
+            ("", VK_ESCAPE): self.escape,
             ("", VK_HOME): lambda: p.seek_to(0),
             ("", VK_PRIOR): self.previous_file,
             ("", VK_NEXT): self.next_file,
@@ -244,6 +257,7 @@ class App:
             ("", ord("R")): self.say_remaining,
             ("", ord("D")): self.say_duration,
             ("", ord("F")): self.say_file,
+            ("", ord("S")): self.toggle_shuffle,
             ("ctrl", ord("V")): lambda: self.paste(replace=True),
             ("ctrl+shift", ord("V")): lambda: self.paste(replace=False),
             ("ctrl", VK_PRIOR): self.previous_chapter,
@@ -284,6 +298,7 @@ class App:
             "paste_replace": lambda: self.paste(replace=True), "paste_add": lambda: self.paste(replace=False),
             "quit": self.quit, "toggle_pause": p.toggle_pause,
             "previous_file": self.previous_file, "next_file": self.next_file,
+            "toggle_shuffle": self.toggle_shuffle,
             "back_adjustable": lambda: self.jump(-self.adjustable.seconds),
             "forward_adjustable": lambda: self.jump(self.adjustable.seconds),
             "adjustable_longer": lambda: self.step_adjustable(+1),
@@ -366,7 +381,9 @@ class App:
     def open_paths(self, paths):
         """Files handed over by a second launch (Explorer, Open With)."""
         self.take_foreground()
-        files = playlist.expand(paths)
+        self._find_files(paths, self._opened)
+
+    def _opened(self, files):
         if not files:
             return
         now = time.monotonic()
@@ -383,7 +400,9 @@ class App:
         self.last_arrival = now
 
     def paste(self, replace):
-        files = playlist.expand(clipboard.read_paths(self.hwnd))
+        self._find_files(clipboard.read_paths(self.hwnd), lambda files: self._pasted(files, replace))
+
+    def _pasted(self, files, replace):
         if not files:
             speech.speak("No files on the clipboard")
             return
@@ -395,19 +414,94 @@ class App:
                          "Added 1 file" if added == 1 else f"Added {added} files")
 
     def open_files(self):
-        files = playlist.expand(menus.ask_for_files(self.hwnd))
-        if files:
-            self._play_new_list(files)
+        self._find_files(menus.ask_for_files(self.hwnd), lambda files: files and self._play_new_list(files))
 
     def open_folder(self):
         folder = menus.ask_for_folder(self.hwnd)
         if not folder:
             return
-        files = playlist.expand([folder])
-        if files:
-            self._play_new_list(files)
+        self._find_files([folder], lambda files: self._play_new_list(files) if files else
+                         speech.speak("Nothing playable in that folder"))
+
+    # ----- searching folders -----
+
+    def _find_files(self, paths, then):
+        """Turn files and folders into a list of files and hand it to then().
+
+        Plain files are handed over at once. A folder is searched on another
+        thread, because a big one takes long enough to freeze the window;
+        meanwhile every key still works, "Searching" is spoken if it is not
+        over quickly, then the number found every few seconds, and Escape
+        gives the search up. The search ends by itself at the configured
+        limit of files.
+        """
+        paths = list(paths)
+        if not playlist.has_folder(paths):
+            then(playlist.expand(paths))
+            return
+        self._stop_search()
+        self.search_number += 1
+        search = self.search = {"number": self.search_number, "stop": threading.Event(),
+                                "then": then, "files": None, "spoken": False,
+                                "progress": playlist.Progress()}
+        limit = self.config.folder_file_limit
+        hwnd = self.hwnd
+
+        def work():
+            try:
+                search["files"] = playlist.expand(paths, stop=search["stop"].is_set, limit=limit,
+                                                  progress=search["progress"])
+            except Exception:
+                log.exception("error searching %s", paths)
+                search["files"] = []
+            user32.PostMessageW(hwnd, WM_APP_SEARCH_DONE, search["number"], 0)
+
+        threading.Thread(target=work, name="folder search", daemon=True).start()
+        user32.SetTimer(self.hwnd, SEARCH_TIMER, SEARCH_SPEAK_AFTER_MILLISECONDS, None)
+
+    def _stop_search(self):
+        """Give up the search under way. Returns True if there was one."""
+        search, self.search = self.search, None
+        if not search:
+            return False
+        search["stop"].set()
+        user32.KillTimer(self.hwnd, SEARCH_TIMER)
+        return True
+
+    def _search_is_slow(self):
+        """The search timer: first "Searching", then how many so far every few seconds."""
+        if not self.search:
+            user32.KillTimer(self.hwnd, SEARCH_TIMER)
+        elif not self.search["spoken"]:
+            self.search["spoken"] = True
+            speech.speak("Searching. Escape cancels.")
+            user32.SetTimer(self.hwnd, SEARCH_TIMER, SEARCH_PROGRESS_MILLISECONDS, None)
         else:
-            speech.speak("Nothing playable in that folder")
+            speech.speak(self._search_count() or "Still searching")
+
+    def _search_count(self):
+        """ "2,400 files so far", or nothing before the first file is found."""
+        count = self.search["progress"].count
+        return f"{count:,} file{'' if count == 1 else 's'} so far" if count else ""
+
+    def _search_done(self, number):
+        search = self.search
+        if not search or search["number"] != number:
+            return  # given up, or replaced by a newer search
+        self._stop_search()
+        if search["files"] is not None:
+            self.limit_reached = search["progress"].limited
+            search["then"](search["files"])
+            if self.limit_reached:  # nothing has said so yet: the files were added to a list, not played as a new one
+                self.limit_reached = False
+                speech.speak(f"Stopped at the limit of {self.config.folder_file_limit:,} files", interrupt=False)
+
+    def escape(self):
+        """Escape gives up a folder search; otherwise it quits."""
+        if self._stop_search():
+            speech.speak("Search cancelled")
+        else:
+            self.quit()
 
     def say_keys(self):
         speech.speak(menus.SPOKEN_KEYS)
@@ -421,8 +515,22 @@ class App:
     def _play_new_list(self, files):
         self.playlist.replace(files)
         count = len(self.playlist)
-        speech.speak(_name(self.current) if count == 1 else f"{count} files")
+        if self.limit_reached:
+            # Said in the same breath as the count, so nothing can come between them.
+            self.limit_reached = False
+            speech.speak(f"First {count:,} files. That is the limit.")
+        else:
+            speech.speak(_name(self.current) if count == 1 else f"{count:,} files")
         self.play_current()
+
+    def toggle_shuffle(self):
+        """Random order on or off. It is off again the next time Snappy Play starts."""
+        on = not self.playlist.shuffled
+        self.playlist.set_shuffle(on)
+        if self.menu:
+            self.menu.check("toggle_shuffle", on)
+        speech.speak("Shuffle on" if on else "Shuffle off")
+        self.refresh()
 
     def next_file(self):
         self.direction = +1
@@ -451,7 +559,8 @@ class App:
         path, self.failed_path = self.failed_path, None
         if not path or path != self.current:
             return  # we have already moved on from that file
-        speech.speak(f"Cannot play {_name(path)}")
+        # Not interrupting: this can come straight after "12 files" or a file name.
+        speech.speak(f"Cannot play {_name(path)}", interrupt=False)
         # Skip it, carrying on in the direction we were going.
         moved = self.playlist.next() if self.direction > 0 else self.playlist.previous()
         if moved:
@@ -700,7 +809,8 @@ class App:
             loop=self.loop_range,
             chapters=tuple(c[0] for c in chapters),
             bookmarks=tuple(self.store.get_bookmarks(self.current)),
-            message="",
+            message=(f"Searching...   {self._search_count()}   Escape cancels".replace("      ", "   ")
+                     if self.search and self.search["spoken"] else ""),
             pressed=self.mouse_down if self.mouse_down != "bar" else None,
         )
 
@@ -786,7 +896,9 @@ class App:
                 paths.append(buffer.value)
         finally:
             shell32.DragFinish(drop)
-        files = playlist.expand(paths)
+        self._find_files(paths, self._dropped_files)
+
+    def _dropped_files(self, files):
         if files:
             self.take_foreground()
             self._play_new_list(files)
@@ -860,6 +972,12 @@ class App:
                     self.refresh()
                 return 0
             elif msg == WM_TIMER:
+                if wparam == SEARCH_TIMER:
+                    self._search_is_slow()
+                self.refresh()
+                return 0
+            elif msg == WM_APP_SEARCH_DONE:
+                self._search_done(wparam)
                 self.refresh()
                 return 0
             elif msg == WM_PAINT:
@@ -915,6 +1033,7 @@ class App:
             elif msg in (WM_SYSCOLORCHANGE, WM_SETTINGCHANGE):
                 self.refresh(force=True)  # Windows' theme or high-contrast mode may have changed
             elif msg == WM_DESTROY:
+                self._stop_search()
                 self._remember_position()
                 user32.PostQuitMessage(0)
                 return 0
