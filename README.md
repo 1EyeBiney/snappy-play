@@ -85,7 +85,7 @@ Menus and help:
 - F1: the key list, in a text window you can read line by line. Escape closes it.
 - Question mark: a short spoken reminder of the main keys.
 - Help menu, Key list on the web: opens this page's key list in your browser.
-- Ctrl+O: open files. Ctrl+Shift+O: open a folder.
+- Ctrl+O: open files. Ctrl+Shift+O: open a folder; browse to it, or paste its path.
 
 The window, for sighted and low-vision users:
 - Ctrl+T: next colour theme: Dark, Light, High contrast, Follow Windows.
