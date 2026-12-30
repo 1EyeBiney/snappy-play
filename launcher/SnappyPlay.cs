@@ -17,8 +17,8 @@ using System.Text;
 [assembly: AssemblyDescription("A light, fast, keyboard-only audio previewer.")]
 [assembly: AssemblyCompany("Brian Clark")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Brian Clark. GNU General Public License version 3 or later.")]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 
 static class Launcher
 {

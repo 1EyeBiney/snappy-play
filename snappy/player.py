@@ -18,14 +18,14 @@ class Player:
         self._load_count = 0
         self._loads = {}
 
-    def load(self, path, start=None):
-        """Play a file, optionally starting at a position in seconds."""
+    def load(self, path, start=None, paused=False):
+        """Play a file, optionally starting at a position in seconds, or load it paused."""
         # mpv numbers each loaded file 1, 2, 3...; remembering which path got
         # which number lets a later failure report say which file it was.
         self._load_count += 1
         self._loads[self._load_count] = path
         self._loads.pop(self._load_count - 20, None)
-        self.mpv.pause = False
+        self.mpv.pause = paused
         self.clear_loop()
         if start:
             self.mpv.loadfile(path, start=f"{start:.3f}")

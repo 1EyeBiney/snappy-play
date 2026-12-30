@@ -6,12 +6,14 @@ A missing or unreadable value falls back to its default.
 import configparser
 import logging
 import os
+import re
 
 log = logging.getLogger(__name__)
 
 DEFAULT_TEXT = """\
 # Snappy Play settings.
 # Edit a value, save the file, and restart Snappy Play.
+# The yes and no settings can also be changed from the Options menu.
 # Delete this file to get all the defaults back.
 
 [general]
@@ -19,6 +21,20 @@ DEFAULT_TEXT = """\
 announce_jumps = yes
 # Speak the file name when moving to another file.
 announce_file_names = yes
+# With the file name, also speak its place in the list: "37 of 400".
+announce_place = yes
+# Speak the name when one file ends and the next starts by itself.
+# Set to no for listening to an album or a book without interruptions;
+# Page Up and Page Down still speak.
+announce_auto_advance = yes
+# Opening a folder again starts at the file you had reached in it.
+remember_place_in_folders = yes
+# Started without a file, for example from a shortcut, Snappy Play puts back
+# the list from last time, paused at the file it was on.
+restore_last_list = yes
+# A folder with subfolders plays one subfolder after another. Set to yes to
+# put every file in one order by file name instead, ignoring subfolders.
+sort_by_file_name = no
 # Files at least this many minutes long reopen where you left off.
 resume_minimum_minutes = 10
 # The most files taken from a folder and its subfolders. The search stops there.
@@ -92,7 +108,44 @@ def parse_hotkey(text):
     return modifiers, key
 
 
+# The yes/no settings the Options menu can change.
+SWITCHES = ("announce_jumps", "announce_file_names", "announce_place", "announce_auto_advance",
+            "remember_place_in_folders", "sort_by_file_name", "restore_last_list")
+
+
+def with_setting(text, name, raw):
+    """The settings text with one [general] value changed, everything else as it was."""
+    line = f"{name} = {raw}"
+    changed, count = re.subn(rf"(?m)^[ \t]*{re.escape(name)}[ \t]*=.*$", line, text, count=1)
+    if count:
+        return changed
+    changed, count = re.subn(r"(?mi)^\[general\][ \t]*$", lambda m: m.group(0) + "\n" + line, text, count=1)
+    return changed if count else text.rstrip("\n") + f"\n\n[general]\n{line}\n"
+
+
 class Config:
+    path = None  # the file these settings came from, once load() has set it
+
+    def switch(self, name, on):
+        """Turn a yes/no setting on or off, now and in the settings file."""
+        if name not in SWITCHES:
+            raise ValueError(name)
+        setattr(self, name, on)
+        if not self.path:
+            return
+        try:
+            try:
+                with open(self.path, encoding="utf-8-sig") as f:
+                    text = f.read()
+            except FileNotFoundError:
+                text = DEFAULT_TEXT
+            temp = self.path + ".tmp"
+            with open(temp, "w", encoding="utf-8") as f:
+                f.write(with_setting(text, name, "yes" if on else "no"))
+            os.replace(temp, self.path)
+        except OSError:
+            log.exception("could not save %s", self.path)
+
     def __init__(self, text=DEFAULT_TEXT):
         defaults = configparser.ConfigParser()
         defaults.read_string(DEFAULT_TEXT)
@@ -136,6 +189,11 @@ class Config:
 
         self.announce_jumps = get("general", "announce_jumps", yes_no)
         self.announce_file_names = get("general", "announce_file_names", yes_no)
+        self.announce_place = get("general", "announce_place", yes_no)
+        self.remember_place_in_folders = get("general", "remember_place_in_folders", yes_no)
+        self.announce_auto_advance = get("general", "announce_auto_advance", yes_no)
+        self.sort_by_file_name = get("general", "sort_by_file_name", yes_no)
+        self.restore_last_list = get("general", "restore_last_list", yes_no)
         self.resume_minimum_seconds = get("general", "resume_minimum_minutes", positive(float)) * 60
         self.folder_file_limit = get("general", "folder_file_limit", positive(int))
         self.volume_step = get("general", "volume_step", positive(int))
@@ -164,6 +222,12 @@ class Config:
 
 def load(path):
     """Read settings from path, creating the file with defaults if it is missing."""
+    settings = _read(path)
+    settings.path = path
+    return settings
+
+
+def _read(path):
     try:
         with open(path, encoding="utf-8-sig") as f:
             return Config(f.read())

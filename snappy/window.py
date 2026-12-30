@@ -94,6 +94,10 @@ WM_SIZE, WM_PAINT, WM_ERASEBKGND = 0x0005, 0x000F, 0x0014
 WM_SYSCOLORCHANGE, WM_SETTINGCHANGE, WM_SETICON = 0x0015, 0x001A, 0x0080
 WM_TIMER, WM_DPICHANGED = 0x0113, 0x02E0
 WM_COMMAND, WM_SYSCOMMAND, SC_KEYMENU = 0x0111, 0x0112, 0xF100
+WM_MENUSELECT, WM_MENUCHAR, WM_INITMENUPOPUP = 0x011F, 0x0120, 0x0117
+MF_POPUP, MNC_SELECT = 0x10, 3
+user32.GetMenuItemCount.argtypes = [wt.HMENU]
+user32.GetMenuItemID.argtypes = [wt.HMENU, ctypes.c_int]
 VK_F1 = 0x70
 VK_SLASH = 0xBF  # the slash and question mark key
 CS_VREDRAW, CS_HREDRAW = 0x1, 0x2
@@ -117,6 +121,7 @@ VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
 VK_BACK, VK_ESCAPE, VK_SPACE = 0x08, 0x1B, 0x20
 VK_PRIOR, VK_NEXT = 0x21, 0x22  # Page Up, Page Down
 VK_HOME, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN = 0x24, 0x25, 0x26, 0x27, 0x28
+VK_END = 0x23
 VK_COMMA, VK_PERIOD = 0xBC, 0xBE
 VK_LEFT_BRACKET, VK_BACKSLASH, VK_RIGHT_BRACKET = 0xDB, 0xDC, 0xDD
 VK_MEDIA_NEXT, VK_MEDIA_PREVIOUS, VK_MEDIA_PLAY_PAUSE = 0xB0, 0xB1, 0xB3
@@ -127,6 +132,10 @@ WM_APP_LOAD_FAILED = 0x8002
 # Posted from the folder search's thread. wparam is the search's number.
 WM_APP_SEARCH_DONE = 0x8003
 SEARCH_TIMER, SEARCH_SPEAK_AFTER_MILLISECONDS, SEARCH_PROGRESS_MILLISECONDS = 2, 700, 5000
+# A screen reader reads the first item of a menu as it opens, but not which menu
+# it is, and cuts off anything said before that. So the menu's name is spoken
+# a moment later, together with the item, in place of the reader's own words.
+MENU_TIMER, MENU_NAME_AFTER_MILLISECONDS = 3, 120
 
 # Files opened from Explorer arrive one process at a time. Arrivals closer
 # together than this are treated as one selection.
@@ -151,6 +160,7 @@ class App:
         self.config = config.load(os.path.join(data_folder(), "config.ini"))
         self.player = Player()
         self.playlist = playlist.Playlist()
+        self.playlist.by_name = self.config.sort_by_file_name
         self.store = Store()
         self.hwnd = None
         self.loaded_path = None  # the file last given to the player
@@ -159,6 +169,7 @@ class App:
         self.painter = display.Painter()
         self.shown = None  # the View last painted
         self.help = None  # the key list window, once it has been opened
+        self.files = None  # the file list window, once it has been opened
         self.alt_used = False  # Alt was part of a key combination, so releasing it must not open the menus
         self.mouse_down = None  # what the left button went down on: "bar" or a button name
         self.dpi = 96
@@ -170,6 +181,13 @@ class App:
         self.last_arrival = float("-inf")
         self.direction = +1  # which way we last moved through the list
         self.failed_path = None
+        self.folder = None  # the one folder the list came from, if that is how it was made
+        self.found_folder = None  # the same, for the search results being handed over right now
+        self.found_order = False  # those results are a playlist file's: keep them in its order
+        self.saved_list = None  # the list as it is in the file kept for next time
+        self.menu_item = None  # the menu item highlighted while a menu is open
+        self.menu_opening = None  # the name of a menu that has just opened and not yet been spoken
+        self.menu_announce = (None, None)  # (menu name, its first item) waiting for the timer
         self.search = None  # the folder search under way, if any
         self.limit_reached = False  # the search just finished was cut short at the limit; not yet spoken
         self.search_number = 0
@@ -182,11 +200,17 @@ class App:
         # A folder is searched once the window is up, so a big one cannot hold it back.
         folders_first = paths if playlist.has_folder(paths) else None
         files = [] if folders_first else playlist.expand(paths)
+        restored = False
         if files:
             # Start the sound before building the window: sound first.
-            self.playlist.replace(files)
+            one_playlist = len(paths) == 1 and playlist.is_playlist(paths[0])
+            self.playlist.replace(files, keep_order=one_playlist)
+            self.folder = os.path.abspath(paths[0]) if one_playlist else None
             resumed = self._load_current()
             self.last_arrival = time.monotonic()
+        elif not paths and self.config.restore_last_list and self._restore_last_list():
+            restored = True
+            resumed = self._load_current(paused=True)
         else:
             resumed = None
 
@@ -215,6 +239,8 @@ class App:
         self.dpi = user32.GetDpiForWindow(self.hwnd) or 96
         self.menu = menus.MenuBar(self.hwnd, self.config)
         self.menu.mark(self.theme, self.text_size)
+        self.menu.set_recent(self.store.recent)
+        self._mark_options()
         self.commands = self._build_commands()
         self._fit_window()
         exe = os.path.join(ROOT, APP_NAME + ".exe")
@@ -229,6 +255,9 @@ class App:
         user32.ShowWindow(self.hwnd, SW_SHOWNORMAL)
         user32.SetForegroundWindow(self.hwnd)
         self._register_hotkeys()
+        if restored:
+            place = f", {self.playlist.index + 1} of {len(self.playlist):,}" if len(self.playlist) > 1 else ""
+            speech.speak(f"{_name(self.current)}{place}, paused")
         self._say_resumed(resumed)
         if folders_first:
             self._find_files(folders_first, lambda found: self._play_new_list(found) if found else
@@ -242,6 +271,8 @@ class App:
             ("", VK_SPACE): p.toggle_pause,
             ("", VK_ESCAPE): self.escape,
             ("", VK_HOME): lambda: p.seek_to(0),
+            ("ctrl", VK_HOME): self.first_file,
+            ("ctrl", VK_END): self.last_file,
             ("", VK_PRIOR): self.previous_file,
             ("", VK_NEXT): self.next_file,
             ("ctrl+shift", VK_LEFT): lambda: self.jump(-self.adjustable.seconds),
@@ -258,6 +289,7 @@ class App:
             ("", ord("D")): self.say_duration,
             ("", ord("F")): self.say_file,
             ("", ord("S")): self.toggle_shuffle,
+            ("", ord("L")): self.show_list,
             ("ctrl", ord("V")): lambda: self.paste(replace=True),
             ("ctrl+shift", ord("V")): lambda: self.paste(replace=False),
             ("ctrl", VK_PRIOR): self.previous_chapter,
@@ -274,6 +306,8 @@ class App:
             ("ctrl", ord("T")): self.next_theme,
             ("ctrl", ord("O")): self.open_files,
             ("ctrl+shift", ord("O")): self.open_folder,
+            ("ctrl", ord("R")): self.reopen_folder,
+            ("ctrl", ord("S")): self.save_playlist,
             ("", VK_F1): self.show_help,
             ("shift", VK_SLASH): self.say_keys,  # question mark
             ("", VK_SLASH): self.say_keys,       # and slash, for when Shift is forgotten
@@ -295,6 +329,7 @@ class App:
         p, keys, j = self.player, self.keys, self.config.jumps
         commands = {
             "open_files": self.open_files, "open_folder": self.open_folder,
+            "reopen_folder": self.reopen_folder, "save_playlist": self.save_playlist,
             "paste_replace": lambda: self.paste(replace=True), "paste_add": lambda: self.paste(replace=False),
             "quit": self.quit, "toggle_pause": p.toggle_pause,
             "previous_file": self.previous_file, "next_file": self.next_file,
@@ -310,6 +345,8 @@ class App:
             "reset_speed": self.reset_speed,
             "set_loop_start": self.set_loop_start, "set_loop_end": self.set_loop_end, "clear_loop": self.clear_loop,
             "go_start": lambda: p.seek_to(0),
+            "first_file": self.first_file, "last_file": self.last_file, "show_list": self.show_list,
+            **{"opt_" + name: (lambda name=name: self.toggle_option(name)) for name in config.SWITCHES},
             "next_chapter": self.next_chapter, "previous_chapter": self.previous_chapter,
             "add_bookmark": self.add_bookmark, "next_bookmark": self.next_bookmark,
             "previous_bookmark": self.previous_bookmark, "delete_bookmark": self.delete_bookmark,
@@ -349,14 +386,17 @@ class App:
         resumed = self._load_current()
         user32.SetWindowTextW(self.hwnd, self._title())
         if announce and self.config.announce_file_names:
-            speech.speak(_name(self.current), interrupt=interrupt)
+            place = len(self.playlist) > 1 and self.config.announce_place
+            speech.speak(f"{_name(self.current)}, {self.playlist.index + 1} of {len(self.playlist):,}" if place
+                         else _name(self.current), interrupt=interrupt)
         self._say_resumed(resumed)
+        self._note_place()
 
-    def _load_current(self):
+    def _load_current(self, paused=False):
         """Give the current file to the player. Returns the resume position, if any."""
         self._remember_position()
         start = self.store.resume_position(self.current)
-        self.player.load(self.current, start)
+        self.player.load(self.current, start, paused=paused)
         self.loaded_path = self.current
         self.loop_start = None
         self.loop_range = None
@@ -391,11 +431,15 @@ class App:
             # More of the same Explorer selection. Sort them in, and if a file
             # that belongs earlier turned up, start again from the first.
             self.playlist.merge(files)
+            self._list_changed()
+            self.folder = None
             if self.playlist.index != 0:
                 self.playlist.go_to(0)
                 self.play_current()
         else:
-            self.playlist.replace(files)
+            place = self._start_list(files)
+            if place:
+                speech.speak(place)
             self.play_current()
         self.last_arrival = now
 
@@ -410,6 +454,8 @@ class App:
             self._play_new_list(files)
         else:
             added = self.playlist.append(files)
+            self._list_changed()
+            self.folder = None  # the list is no longer just that folder
             speech.speak("Already in the list" if not added else
                          "Added 1 file" if added == 1 else f"Added {added} files")
 
@@ -418,10 +464,71 @@ class App:
 
     def open_folder(self):
         folder = menus.ask_for_folder(self.hwnd)
-        if not folder:
-            return
+        if folder:
+            self._play_folder(folder)
+
+    def _play_folder(self, folder):
         self._find_files([folder], lambda files: self._play_new_list(files) if files else
                          speech.speak("Nothing playable in that folder"))
+
+    def open_recent(self, folder):
+        if os.path.isdir(folder):
+            self._play_folder(folder)
+        else:
+            speech.speak("That folder is no longer there")
+            self.store.remove_recent(folder)
+            self.menu.set_recent(self.store.recent)
+
+    def reopen_folder(self):
+        if self.store.recent:
+            self.open_recent(self.store.recent[0])
+        else:
+            speech.speak("No recent folder")
+
+    def save_playlist(self):
+        if not self.current:
+            speech.speak("No file")
+            return
+        suggested = os.path.splitext(os.path.basename(self.folder))[0] if self.folder else "Playlist"
+        path = menus.ask_to_save_playlist(self.hwnd, suggested)
+        if not path:
+            return
+        try:
+            playlist.write_playlist(path, self.playlist.ordered)
+        except OSError:
+            log.exception("could not save %s", path)
+            speech.speak("Could not save the playlist")
+            return
+        count = len(self.playlist)
+        speech.speak(f"Saved {count:,} file{'' if count == 1 else 's'} to {_name(path)}")
+
+    # ----- the list from last time -----
+
+    def _restore_last_list(self):
+        """Put back the list from last time. False if there is none, or its file has gone."""
+        last = self.store.load_last_list()
+        if not last:
+            return False
+        files, index, folder, own_order = last
+        if not os.path.isfile(files[index]):
+            return False  # a drive not plugged in today, perhaps: leave the saved list for another day
+        self.playlist.restore(files, index, own_order)
+        self.folder = folder
+        self.saved_list = (list(files), index, folder, own_order)
+        return True
+
+    def _save_last_list(self):
+        """Keep the list for next time, unless it is already what the file holds.
+
+        One file is not a list: previewing a file leaves the kept list alone, and
+        writes nothing.
+        """
+        if len(self.playlist) < 2 or not self.config.restore_last_list:
+            return
+        files = self.playlist.ordered
+        now = (files, files.index(self.current), self.folder, self.playlist.own_order is not None)
+        if now != self.saved_list:
+            self.store.save_last_list(*now)
 
     # ----- searching folders -----
 
@@ -437,13 +544,19 @@ class App:
         """
         paths = list(paths)
         if not playlist.has_folder(paths):
+            # A playlist file opened by itself plays in its own order, and its place is remembered like a folder's.
+            self.found_order = len(paths) == 1 and playlist.is_playlist(paths[0])
+            self.found_folder = os.path.abspath(paths[0]) if self.found_order else None
             then(playlist.expand(paths))
+            self.found_order, self.found_folder = False, None
             return
+        self.found_order = False
+        folder = os.path.abspath(paths[0]) if len(paths) == 1 else None
         self._stop_search()
         self.search_number += 1
         search = self.search = {"number": self.search_number, "stop": threading.Event(),
                                 "then": then, "files": None, "spoken": False,
-                                "progress": playlist.Progress()}
+                                "progress": playlist.Progress(), "folder": folder}
         limit = self.config.folder_file_limit
         hwnd = self.hwnd
 
@@ -491,7 +604,9 @@ class App:
         self._stop_search()
         if search["files"] is not None:
             self.limit_reached = search["progress"].limited
+            self.found_folder = search["folder"]
             search["then"](search["files"])
+            self.found_folder = None
             if self.limit_reached:  # nothing has said so yet: the files were added to a list, not played as a new one
                 self.limit_reached = False
                 speech.speak(f"Stopped at the limit of {self.config.folder_file_limit:,} files", interrupt=False)
@@ -512,16 +627,155 @@ class App:
         else:
             self.help = menus.HelpWindow(self.hwnd, menus.help_text(self.config), self.scale)
 
+    # ----- the file list window -----
+
+    def show_list(self):
+        if not self.current:
+            speech.speak("No file")
+        elif self.files and self.files.open:
+            self.files.bring_forward()
+        else:
+            from . import filelist  # only loaded when the list is asked for
+            self.files = filelist.ListWindow(self.hwnd, self.playlist.items, self.playlist.index, self.scale,
+                                             self._list_play, self._list_remove, self._list_move)
+
+    def _list_changed(self):
+        """The list was replaced, added to or put in another order: show that in the file list, if it is open."""
+        if self.files and self.files.open:
+            self.files.fill(self.playlist.items, self.playlist.index)
+
+    def _list_play(self, index, close):
+        self.direction = +1
+        self.playlist.go_to(index)
+        self.play_current()  # the screen reader has already read the name in the list
+        if close:
+            self.files.close()
+        self.refresh()
+
+    def _list_remove(self, index):
+        if len(self.playlist) == 1:
+            speech.speak("Cannot remove the only file")
+            return
+        name = _name(self.playlist.items[index])
+        was_playing = self.playlist.remove(index)
+        self.files.removed(index)
+        speech.speak(f"Removed {name}")
+        if was_playing:
+            self.play_current()
+        self.refresh()
+
+    def _list_move(self, index, by):
+        to = self.playlist.move(index, by)
+        if to == index:
+            speech.speak("Top of the list" if by < 0 else "End of the list")
+            return
+        self.files.moved(index, to)
+        speech.speak(f"{to + 1} of {len(self.playlist):,}")
+        self.refresh()
+
+    def _start_list(self, files):
+        """Make these the list. If they are a folder opened before, go to the file
+        reached in it last time and return what to say about that."""
+        self.playlist.replace(files, keep_order=self.found_order)
+        self._list_changed()
+        self.folder, self.found_folder, self.found_order = self.found_folder, None, False
+        if self.folder and not playlist.is_playlist(self.folder):
+            self.store.add_recent(self.folder)
+            self.menu.set_recent(self.store.recent)
+        if not self.folder or self.playlist.shuffled or not self.config.remember_place_in_folders:
+            return None
+        last = self.store.place(self.folder)
+        if not last:
+            return None
+        index, still_there = self.playlist.find(last)
+        if index == 0 or (not still_there and self.playlist.own_order is not None):
+            return None  # a playlist has no "next file in name order" to fall back on
+        self.playlist.go_to(index)
+        return f"Resumed at file {index + 1} of {len(self.playlist):,}, {_name(self.current)}"
+
+    def _note_place(self):
+        """Remember the file reached in the folder being played. The first file is
+        where a folder starts anyway, so there it is forgotten instead."""
+        if self.folder and not self.playlist.shuffled and self.config.remember_place_in_folders:
+            self.store.set_place(self.folder, self.current if self.playlist.index > 0 else None)
+
     def _play_new_list(self, files):
-        self.playlist.replace(files)
+        place = self._start_list(files)
         count = len(self.playlist)
         if self.limit_reached:
             # Said in the same breath as the count, so nothing can come between them.
             self.limit_reached = False
             speech.speak(f"First {count:,} files. That is the limit.")
+            if place:
+                speech.speak(place, interrupt=False)
         else:
-            speech.speak(_name(self.current) if count == 1 else f"{count:,} files")
+            speech.speak(place or (_name(self.current) if count == 1 else f"{count:,} files"))
         self.play_current()
+
+    OPTION_NAMES = {
+        "announce_jumps": "Speak jump lengths",
+        "announce_file_names": "Speak file names",
+        "announce_place": "Speak the place in the list",
+        "announce_auto_advance": "Speak when the next file starts by itself",
+        "remember_place_in_folders": "Remember the place in folders",
+        "sort_by_file_name": "Sort by file name",
+        "restore_last_list": "Put back the last list",
+    }
+
+    def toggle_option(self, name):
+        """Turn one of the Options menu's settings on or off, and save it."""
+        on = not getattr(self.config, name)
+        self.config.switch(name, on)
+        self.menu.check("opt_" + name, on)
+        if name == "sort_by_file_name":
+            self.playlist.set_by_name(on)
+            self._list_changed()
+        speech.speak(f"{self.OPTION_NAMES[name]}, {'on' if on else 'off'}")
+        self.refresh()
+
+    def _say_menu_name(self):
+        """ "Options menu, Speak jump lengths, checked": said once, as a menu opens."""
+        title, item = self.menu_announce
+        if self.menu_item != item:
+            return  # already moved on to another item, which the screen reader is reading
+        action = self.menu.actions.get(item, "")  # a recent folder has no action name
+        state = ""
+        if self.menu.is_checked(item):
+            state = ", checked"
+        elif action.startswith("opt_") or action == "toggle_shuffle":
+            state = ", not checked"
+        speech.speak(f"{title} menu, {self.menu.labels[item]}{state}")
+
+    def _switch_menu_item(self, popup):
+        """Switch the highlighted menu item if it is an on/off one. Returns its position in the open menu, or None."""
+        action = self.menu.actions.get(self.menu_item)
+        if not action or not (action.startswith("opt_") or action == "toggle_shuffle"):
+            return None
+        for position in range(user32.GetMenuItemCount(popup)):
+            if user32.GetMenuItemID(popup, position) == self.menu_item:
+                self.commands[action]()
+                return position
+        return None
+
+    def _mark_options(self):
+        for name in config.SWITCHES:
+            self.menu.check("opt_" + name, getattr(self.config, name))
+
+    def first_file(self):
+        self._go_to_file(0)
+
+    def last_file(self):
+        self._go_to_file(len(self.playlist) - 1)
+
+    def _go_to_file(self, index):
+        if not self.current:
+            speech.speak("No file")
+        elif len(self.playlist) == 1:
+            speech.speak("Only one file")
+        else:
+            self.direction = +1 if index == 0 else -1
+            self.playlist.go_to(index)
+            self.play_current(announce=True)
 
     def toggle_shuffle(self):
         """Random order on or off. It is off again the next time Snappy Play starts."""
@@ -530,6 +784,8 @@ class App:
         if self.menu:
             self.menu.check("toggle_shuffle", on)
         speech.speak("Shuffle on" if on else "Shuffle off")
+        self._note_place()  # back in name order, the file we are on is the place again
+        self._list_changed()
         self.refresh()
 
     def next_file(self):
@@ -549,8 +805,10 @@ class App:
     def _file_ended(self, while_paused):
         self.direction = +1
         if not while_paused and self.playlist.next():
-            self.play_current(announce=True)
+            self.play_current(announce=self.config.announce_auto_advance)
         elif len(self.playlist) > 1 and not while_paused:
+            if self.folder and not self.playlist.shuffled:
+                self.store.set_place(self.folder, None)  # finished: next time, from the top
             speech.speak("End of list")
         else:
             speech.speak("End of file")
@@ -965,11 +1223,34 @@ class App:
                 # Alt was let go after Alt+arrow and the like: do not jump into the menus.
                 self.alt_used = False
                 return 0
+            elif msg == WM_INITMENUPOPUP and not (lparam >> 16) & 0xFFFF:
+                self.menu_opening = self.menu.titles.get(wparam)
+            elif msg == WM_MENUSELECT:
+                flags = (wparam >> 16) & 0xFFFF
+                self.menu_item = None if flags == 0xFFFF or flags & MF_POPUP else wparam & 0xFFFF
+                if self.menu_opening and self.menu_item in self.menu.labels:
+                    # The first item of the menu that just opened.
+                    self.menu_announce = (self.menu_opening, self.menu_item)
+                    self.menu_opening = None
+                    user32.SetTimer(self.hwnd, MENU_TIMER, MENU_NAME_AFTER_MILLISECONDS, None)
+            elif msg == WM_MENUCHAR and (wparam & 0xFFFF) == VK_SPACE:
+                # Space on an on/off item switches it and leaves the menu open.
+                position = self._switch_menu_item(lparam)
+                if position is not None:
+                    return (MNC_SELECT << 16) | position
             elif msg == WM_COMMAND and (wparam >> 16) == 0:
-                action = self.commands.get(self.menu.actions.get(wparam & 0xFFFF))
-                if action:
+                item = wparam & 0xFFFF
+                action = self.commands.get(self.menu.actions.get(item))
+                if item in self.menu.recent:
+                    self.open_recent(self.menu.recent[item])
+                    self.refresh()
+                elif action:
                     action()
                     self.refresh()
+                return 0
+            elif msg == WM_TIMER and wparam == MENU_TIMER:
+                user32.KillTimer(self.hwnd, MENU_TIMER)
+                self._say_menu_name()
                 return 0
             elif msg == WM_TIMER:
                 if wparam == SEARCH_TIMER:
@@ -1035,6 +1316,7 @@ class App:
             elif msg == WM_DESTROY:
                 self._stop_search()
                 self._remember_position()
+                self._save_last_list()
                 user32.PostQuitMessage(0)
                 return 0
         except Exception:
@@ -1048,6 +1330,8 @@ class App:
                 if self.help and self.help.wants(msg):
                     self.help.close()  # Escape or F1 in the key list closes it
                     continue
+                if self.files and self.files.handle(msg):
+                    continue  # a key the file list acts on itself, or a typed letter
             except Exception:
                 log.exception("error in the key list window")  # never let it take playback down
             user32.TranslateMessage(ctypes.byref(msg))

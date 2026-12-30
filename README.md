@@ -52,6 +52,15 @@ Jumping:
 - Ctrl+Shift+Left, Ctrl+Shift+Right: the adjustable jump, 10 seconds to begin with.
 - Ctrl+Shift+Up, Ctrl+Shift+Down: make the adjustable jump longer or shorter.
 - Home: start of the file.
+- Ctrl+Home, Ctrl+End: first, last file in the list.
+
+The file list:
+- L: open the list of files in its own window. Escape closes it.
+- Arrow keys, Home, End, Page Up and Page Down move through the names.
+- Type the start of a name to go to the first file that begins that way. One letter, pressed again, steps through the names starting with it.
+- Enter: play the selected file and close the list. Space: play it and stay in the list.
+- Delete: take the file out of the list. The file itself is not deleted.
+- Alt+Up, Alt+Down: move the file up or down the list.
 - 1 to 9: jump to 10 to 90 percent.
 
 Chapters:
@@ -86,7 +95,11 @@ Menus and help:
 - F1: the key list, in a text window you can read line by line. Escape closes it.
 - Question mark: a short spoken reminder of the main keys.
 - Help menu, Key list on the web: opens this page's key list in your browser.
-- Ctrl+O: open files. Ctrl+Shift+O: open a folder; browse to it, or paste its path.
+- Ctrl+O: open files, or a playlist (m3u, m3u8). Ctrl+Shift+O: open a folder; browse to it, or paste its path.
+- Ctrl+R: reopen the last folder. The File menu lists the last ten under Recent folders.
+- Ctrl+S: save the list as a playlist file.
+- Started without a file, for example from a shortcut, Snappy Play puts back the list from last time, paused at the file it was on. Space plays. Opening a single file does not replace that list. This can be turned off in the Options menu.
+- Options menu: turn the spoken announcements on or off, including whether anything is spoken when the next file starts by itself; remember the place in folders; sort folders by file name. The choices are saved in `config.ini`.
 
 The window, for sighted and low-vision users:
 - Ctrl+T: next colour theme: Dark, Light, High contrast, Follow Windows.
@@ -109,6 +122,7 @@ Global hotkeys, which work while another program has focus:
 - Files opened together play in name order, with track 2 before track 10.
 - At the end of a file the next one starts. Opening a new selection replaces the list.
 - A file of 10 minutes or more reopens where you left off.
+- A folder reopens at the file you had reached in it. Ctrl+Home goes back to its first file. Reaching the end of the folder, or returning to the first file, forgets the place.
 - Opening or pasting a folder plays every audio and video file in it, including subfolders. A very large folder takes a while to search: Snappy Play says "Searching", then the number of files found every 5 seconds, and Escape cancels the search instead of quitting. The search stops at 10,000 files and plays those; change `folder_file_limit` in `config.ini` for a different limit.
 
 ## Problems and questions
@@ -122,7 +136,8 @@ Global hotkeys, which work while another program has focus:
 
 Both live in `%APPDATA%\Snappy Play`:
 - `config.ini`: settings, with a comment above each one. Created on first run. Restart Snappy Play after changing it.
-- `state.json`: bookmarks, resume positions, and the chosen theme and text size.
+- `state.json`: bookmarks, resume positions, the place reached in each folder, recent folders, and the chosen theme and text size.
+- `last_list.json`: the list from last time, read only when Snappy Play starts without a file.
 - `error.log`: anything that went wrong.
 
 ## Working on the code

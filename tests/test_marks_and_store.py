@@ -53,6 +53,21 @@ class StoreTests(unittest.TestCase):
         Store(self.file).set_resume(r"C:\Audio\Book.mp3", 754.321)
         self.assertEqual(Store(self.file).resume_position(r"c:\audio\book.MP3"), 754.32)
 
+    def test_place_in_a_folder_survives_a_restart_and_can_be_forgotten(self):
+        Store(self.file).set_place(r"C:\Books\Dune", r"C:\Books\Dune\ch 37.mp3")
+        self.assertEqual(Store(self.file).place(r"c:\books\dune"), r"C:\Books\Dune\ch 37.mp3")
+        Store(self.file).set_place(r"C:\Books\Dune", None)
+        self.assertIsNone(Store(self.file).place(r"C:\Books\Dune"))
+
+    def test_only_the_newest_places_are_kept(self):
+        from snappy.store import MAX_PLACE_ENTRIES
+        store = Store(self.file)
+        for n in range(MAX_PLACE_ENTRIES + 5):
+            store.set_place(rf"C:\f{n}", rf"C:\f{n}\a.mp3")
+        self.assertEqual(len(store.places), MAX_PLACE_ENTRIES)
+        self.assertIsNone(store.place(r"C:\f0"))
+        self.assertIsNotNone(store.place(rf"C:\f{MAX_PLACE_ENTRIES + 4}"))
+
     def test_resume_can_be_forgotten(self):
         store = Store(self.file)
         store.set_resume(r"C:\a.mp3", 100)
@@ -100,3 +115,51 @@ class StoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecentAndLastList(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.file = os.path.join(self.folder.name, "sub", "state.json")
+        self.store = Store(self.file)
+
+    def test_recent_folders_are_newest_first_without_repeats(self):
+        for folder in (r"C:\a", r"C:\b", r"C:\A"):
+            self.store.add_recent(folder)
+        self.assertEqual(self.store.recent, [r"C:\A", r"C:\b"])
+
+    def test_only_the_last_ten_are_kept_and_they_are_saved(self):
+        for n in range(14):
+            self.store.add_recent(rf"C:\f{n}")
+        self.assertEqual(len(self.store.recent), 10)
+        self.assertEqual(Store(self.file).recent[:2], [r"C:\f13", r"C:\f12"])
+
+    def test_a_folder_can_be_taken_out(self):
+        self.store.add_recent(r"C:\a")
+        self.store.add_recent(r"C:\b")
+        self.store.remove_recent(r"C:\B")
+        self.assertEqual(Store(self.file).recent, [r"C:\a"])
+
+    def test_the_last_list_comes_back_as_it_was_saved(self):
+        files = [r"C:\m\z.mp3", r"C:\m\a.mp3"]
+        self.store.save_last_list(files, 1, r"C:\m", True)
+        self.assertEqual(Store(self.file).load_last_list(), (files, 1, r"C:\m", True))
+
+    def test_it_is_kept_apart_from_the_everyday_file(self):
+        self.store.save_last_list([r"C:\m\z.mp3"], 0, None, False)
+        self.assertNotIn("z.mp3", open(self.file).read() if os.path.exists(self.file) else "")
+        self.assertTrue(os.path.exists(os.path.join(self.folder.name, "sub", "last_list.json")))
+
+    def test_no_list_an_empty_one_or_a_damaged_file_is_none(self):
+        self.assertIsNone(self.store.load_last_list())
+        self.store.save_last_list([], 0, None, False)
+        self.assertIsNone(self.store.load_last_list())
+        with open(self.store.last_list_path, "w") as f:
+            f.write("{not json")
+        with self.assertLogs("snappy", level="ERROR"):
+            self.assertIsNone(self.store.load_last_list())
+
+    def test_a_place_past_the_end_is_brought_back_inside(self):
+        self.store.save_last_list([r"C:\m\z.mp3"], 7, None, False)
+        self.assertEqual(self.store.load_last_list()[1], 0)

@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.4, 30 December 2026
+
+- Opening a folder again starts at the file you had reached in it, and says so: "Resumed at file 37 of 400". Turn it off with `remember_place_in_folders` in `config.ini`.
+- Ctrl+Home and Ctrl+End go to the first and last file in the list.
+- Moving to another file speaks its place as well as its name: "Track 12, 37 of 400".
+- A file list window, opened with L: every file in the list, by name. Type the start of a name to go to it, Enter or Space to play it, Delete to take it out of the list, Alt+Up and Alt+Down to move it.
+- Recent folders: the File menu lists the last ten folders opened, and Ctrl+R reopens the newest.
+- Playlists: Ctrl+O opens m3u and m3u8 files and plays them in their own order; Ctrl+S saves the list as one. A playlist's place is remembered like a folder's.
+- Started without a file, for example from a shortcut, Snappy Play puts back the list from last time, paused at the file it was on. Opening a single file does not disturb that list. It can be turned off in the Options menu.
+- Each menu's name is spoken with its first item when it opens, and Space switches an on/off menu item without closing the menu.
+- A new Options menu turns the spoken announcements on and off without editing `config.ini`: jump lengths, file names, the place in the list, and whether anything is spoken when one file ends and the next starts by itself. Turn that last one off to listen to an album or a book without interruptions; Page Up and Page Down still speak.
+- Options, Sort folders by file name: puts every file from a folder and its subfolders in one order by name. The default is still one subfolder after another.
+
 ## 1.0.3, 29 December 2026
 
 - Shuffle: S, or Playback, Shuffle, plays the list in random order. Press it again for name order.

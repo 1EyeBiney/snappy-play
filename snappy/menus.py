@@ -9,7 +9,7 @@ import uuid
 from ctypes import wintypes as wt
 
 from . import APP_NAME, __version__
-from .playlist import MEDIA_EXTENSIONS
+from .playlist import MEDIA_EXTENSIONS, PLAYLIST_EXTENSIONS
 from .words import clock_time, spoken_time
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -28,6 +28,7 @@ user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
 user32.SetMenu.argtypes = [wt.HWND, wt.HMENU]
 user32.CheckMenuRadioItem.argtypes = [wt.HMENU, wt.UINT, wt.UINT, wt.UINT, wt.UINT]
 user32.CheckMenuItem.argtypes = [wt.HMENU, wt.UINT, wt.UINT]
+user32.GetMenuState.argtypes = [wt.HMENU, wt.UINT, wt.UINT]
 MF_CHECKED = 0x8
 user32.MessageBoxW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.UINT]
 user32.MoveWindow.argtypes = [wt.HWND] + [ctypes.c_int] * 4 + [wt.BOOL]
@@ -56,8 +57,11 @@ gdi32.CreateFontW.restype = wt.HANDLE
 gdi32.CreateFontW.argtypes = [ctypes.c_int] * 5 + [wt.DWORD] * 8 + [wt.LPCWSTR]
 gdi32.DeleteObject.argtypes = [wt.HANDLE]
 
-MF_STRING, MF_POPUP, MF_SEPARATOR = 0x0, 0x10, 0x800
+MF_STRING, MF_GRAYED, MF_POPUP, MF_BYPOSITION, MF_SEPARATOR = 0x0, 0x1, 0x10, 0x400, 0x800
 FIRST_ID = 100
+RECENT_FIRST_ID = 9000  # the items of the Recent folders menu; the one before says there are none
+user32.DeleteMenu.argtypes = [wt.HMENU, wt.UINT, wt.UINT]
+user32.GetMenuItemCount.argtypes = [wt.HMENU]
 
 
 # ----- the menu bar -----
@@ -71,6 +75,10 @@ def menu_spec(config):
         ("&File", [
             ("&Open files...", "Ctrl+O", "open_files"),
             ("Open &folder...", "Ctrl+Shift+O", "open_folder"),
+            ("&Reopen the last folder", "Ctrl+R", "reopen_folder"),
+            ("&Save the list as a playlist...", "Ctrl+S", "save_playlist"),
+            None,
+            ("File &list...", "L", "show_list"),
             None,
             ("&Paste files", "Ctrl+V", "paste_replace"),
             ("&Add pasted files to the list", "Ctrl+Shift+V", "paste_add"),
@@ -108,6 +116,8 @@ def menu_spec(config):
         ]),
         ("&Go to", [
             ("&Start of file", "Home", "go_start"),
+            ("&First file", "Ctrl+Home", "first_file"),
+            ("&Last file", "Ctrl+End", "last_file"),
             None,
             ("&Next chapter", "Ctrl+Page Down", "next_chapter"),
             ("&Previous chapter", "Ctrl+Page Up", "previous_chapter"),
@@ -124,6 +134,16 @@ def menu_spec(config):
             ("&File name", "F", "say_file"),
             ("Current &chapter", "C", "say_chapter"),
             ("&Number of chapters", "Shift+C", "say_chapter_count"),
+        ]),
+        ("&Options", [
+            ("Speak &jump lengths", "", "opt_announce_jumps"),
+            ("Speak the file &name when the file changes", "", "opt_announce_file_names"),
+            ("Speak the &place in the list with the name", "", "opt_announce_place"),
+            ("Speak when the next file starts by &itself", "", "opt_announce_auto_advance"),
+            None,
+            ("&Remember the place in folders", "", "opt_remember_place_in_folders"),
+            ("&Sort folders by file name, ignoring subfolders", "", "opt_sort_by_file_name"),
+            ("Put back the &last list when started without a file", "", "opt_restore_last_list"),
         ]),
         ("&View", [
             ("&Dark theme", "", "theme_dark"),
@@ -152,11 +172,15 @@ class MenuBar:
 
     def __init__(self, hwnd, config):
         self.actions = {}   # menu item id -> action name
+        self.titles = {}    # a menu's handle -> its name
+        self.labels = {}    # menu item id -> how to say it: "Open files, Ctrl+O"
         self.ids = {}       # action name -> menu item id
+        self.recent = {}    # menu item id -> one of the recent folders
         self.bar = user32.CreateMenu()
         next_id = FIRST_ID
         for title, items in menu_spec(config):
             popup = user32.CreatePopupMenu()
+            self.titles[popup] = title.replace("&", "")
             for item in items:
                 if item is None:
                     user32.AppendMenuW(popup, MF_SEPARATOR, 0, None)
@@ -164,8 +188,14 @@ class MenuBar:
                 label, shortcut, action = item
                 user32.AppendMenuW(popup, MF_STRING, next_id, f"{label}\t{shortcut}" if shortcut else label)
                 self.actions[next_id] = action
+                said = label.replace("&", "").rstrip(".")
+                self.labels[next_id] = f"{said}, {shortcut}" if shortcut else said
                 self.ids[action] = next_id
                 next_id += 1
+                if action == "reopen_folder":
+                    self.recent_popup = user32.CreatePopupMenu()
+                    self.titles[self.recent_popup] = "Recent folders"
+                    user32.AppendMenuW(popup, MF_POPUP, self.recent_popup, "Recen&t folders")
             user32.AppendMenuW(self.bar, MF_POPUP, popup, title)
         user32.SetMenu(hwnd, self.bar)
 
@@ -174,6 +204,29 @@ class MenuBar:
         i = self.ids
         user32.CheckMenuRadioItem(self.bar, i["theme_dark"], i["theme_windows"], i["theme_" + theme], 0)
         user32.CheckMenuRadioItem(self.bar, i["text_0"], i["text_2"], i[f"text_{text_size}"], 0)
+
+    def set_recent(self, folders):
+        """Fill the Recent folders menu, newest first."""
+        for item in self.recent:
+            self.labels.pop(item, None)
+        self.labels.pop(RECENT_FIRST_ID - 1, None)
+        self.recent = {}
+        while user32.GetMenuItemCount(self.recent_popup) > 0:
+            user32.DeleteMenu(self.recent_popup, 0, MF_BYPOSITION)
+        for number, folder in enumerate(folders):
+            name = os.path.basename(folder.rstrip("\\/")) or folder
+            item = RECENT_FIRST_ID + number
+            # The name first, then where it is: the part worth hearing comes first.
+            label = f"&{(number + 1) % 10} {name.replace('&', '&&')}"
+            user32.AppendMenuW(self.recent_popup, MF_STRING, item, f"{label}\t{folder.replace('&', '&&')}")
+            self.recent[item] = folder
+            self.labels[item] = f"{name}, {folder}"
+        if not folders:
+            user32.AppendMenuW(self.recent_popup, MF_STRING | MF_GRAYED, RECENT_FIRST_ID - 1, "None yet")
+            self.labels[RECENT_FIRST_ID - 1] = "None yet"
+
+    def is_checked(self, item_id):
+        return bool(user32.GetMenuState(self.bar, item_id, 0) & MF_CHECKED)
 
     def check(self, action, on):
         """Put or remove the tick beside an on/off item."""
@@ -203,6 +256,8 @@ class _GUID(ctypes.Structure):
 
 
 comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST = 0x2, 0x800
 shell32.ShellExecuteW.restype = wt.HINSTANCE
 shell32.ShellExecuteW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int]
 ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
@@ -255,11 +310,11 @@ def ask_for_files(owner):
     """Show the standard Open dialog. Returns the chosen paths, or []."""
     size = 65536
     buffer = ctypes.create_unicode_buffer(size)
-    patterns = ";".join("*" + e for e in sorted(MEDIA_EXTENSIONS))
+    patterns = ";".join("*" + e for e in sorted(MEDIA_EXTENSIONS | PLAYLIST_EXTENSIONS))
     ofn = OPENFILENAMEW()
     ofn.lStructSize = ctypes.sizeof(ofn)
     ofn.hwndOwner = owner
-    ofn.lpstrFilter = f"Audio and video files\0{patterns}\0All files\0*.*\0\0"
+    ofn.lpstrFilter = f"Audio, video and playlist files\0{patterns}\0All files\0*.*\0\0"
     ofn.lpstrFile = ctypes.addressof(buffer)
     ofn.nMaxFile = size
     ofn.lpstrTitle = "Open files"
@@ -268,6 +323,24 @@ def ask_for_files(owner):
         return []
     raw = ctypes.wstring_at(ctypes.addressof(buffer), size)
     return split_open_result(raw.split("\0\0", 1)[0])
+
+
+def ask_to_save_playlist(owner, suggested):
+    """Show the standard Save dialog for a playlist. Returns the path, or None."""
+    size = 2048
+    buffer = ctypes.create_unicode_buffer(suggested, size)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(ofn)
+    ofn.hwndOwner = owner
+    ofn.lpstrFilter = "Playlist\0*.m3u8;*.m3u\0\0"
+    ofn.lpstrFile = ctypes.addressof(buffer)
+    ofn.nMaxFile = size
+    ofn.lpstrTitle = "Save the list as a playlist"
+    ofn.lpstrDefExt = "m3u8"
+    ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY
+    if not comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
+        return None
+    return buffer.value
 
 
 def ask_for_folder(owner):
@@ -347,6 +420,25 @@ def help_text(config):
         "Ctrl+Shift+Left, Ctrl+Shift+Right: the adjustable jump.",
         f"Ctrl+Shift+Up, Ctrl+Shift+Down: make the adjustable jump longer, shorter. Steps: {steps}.",
         "Home: start of the file.",
+        "Ctrl+Home, Ctrl+End: first, last file in the list.",
+        "",
+        "FILE LIST",
+        "L: open the list of files. In the list:",
+        "Up, Down, Home, End, Page Up, Page Down: move through the names.",
+        "Type the start of a name to go to it. One letter again steps to the next name with that letter.",
+        "Enter: play the selected file and close the list.",
+        "Space: play the selected file and stay in the list.",
+        "Delete: take the file out of the list. The file itself is not deleted.",
+        "Alt+Up, Alt+Down: move the file up or down the list.",
+        "Escape: close the list.",
+        "",
+        "OPTIONS",
+        "Alt+O opens the Options menu. Each item is on or off, and is saved.",
+        "Space switches an item and leaves the menu open; Enter switches it and closes the menu.",
+        "The items:",
+        "what is spoken when the file changes, whether anything is spoken when",
+        "the next file starts by itself, remembering the place in folders,",
+        "and sorting folders by file name.",
         "1 to 9: 10 to 90 percent of the way through.",
         "",
         "SPOKEN INFORMATION",
@@ -360,6 +452,9 @@ def help_text(config):
         "FILES",
         "Ctrl+O: open files.",
         "Ctrl+Shift+O: open a folder. Browse to it, or paste its path.",
+        "Ctrl+R: reopen the last folder. The File menu lists the last ten under Recent folders.",
+        "Ctrl+S: save the list as a playlist file. Ctrl+O opens playlist files too (m3u, m3u8).",
+        "Started without a file, Snappy Play puts back the list from last time, paused. Space plays.",
         "Ctrl+V: play the files or folders copied in Explorer.",
         "Ctrl+Shift+V: add the copied files to the end of the list.",
         "S: shuffle on or off. On plays the list in random order; off returns to name order.",
